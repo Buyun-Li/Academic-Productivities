@@ -1,0 +1,200 @@
+// The local writing checker: grammar + spelling (Harper, runs offline) and your own style rules.
+// Nothing is sent over the network.
+import { LocalLinter, Dialect } from 'harper.js';
+import { binaryInlined } from 'harper.js/binaryInlined';
+import { maskLatex, touchesMasked } from './latex-text.js';
+import fs from 'node:fs';
+import { getSettings, readDictionary, readRulesText } from '../config.js';
+
+const ACADEMIC_WORDS = fs.readFileSync(new URL('./academic-words.txt', import.meta.url), 'utf8')
+  .split(/\r?\n/).map((w) => w.trim()).filter((w) => w && !w.startsWith('#'));
+
+// Never offer these as spelling suggestions (the general-purpose word list includes them).
+const BLOCKED_SUGGESTIONS = /^(dip)?shit|fuck|cunt|bitch|bastard|whore|slut|dick(head)?s?$|cock|piss|wank|twat|nigg|fag|retard/i;
+
+const allWords = () => [...ACADEMIC_WORDS, ...readDictionary()];
+
+let linter = null;
+let linterReady = null;
+let configKey = '';
+const cache = new Map(); // paragraph text -> lints (relative offsets)
+const CACHE_LIMIT = 4000;
+
+function dialectOf(name) {
+  return Dialect[name] ?? Dialect.American;
+}
+
+async function getLinter() {
+  const s = getSettings();
+  const key = JSON.stringify([s.dialect, s.disabledRules]);
+  if (!linterReady) {
+    linterReady = (async () => {
+      linter = new LocalLinter({ binary: binaryInlined, dialect: dialectOf(s.dialect) });
+      await linter.setup();
+      await linter.importWords(allWords());
+    })();
+  }
+  await linterReady;
+  if (key !== configKey) {
+    await linter.setDialect(dialectOf(s.dialect));
+    const config = await linter.getLintConfig();
+    for (const rule of Object.keys(config)) config[rule] = s.disabledRules.includes(rule) ? false : null;
+    await linter.setLintConfig(config);
+    configKey = key;
+    cache.clear();
+  }
+  return linter;
+}
+
+/** Warm up the grammar engine in the background so the first check is quick. */
+export function warmUp() { getLinter().catch((e) => console.error('Grammar checker failed to start:', e)); }
+
+export async function reloadDictionary() {
+  const l = await getLinter();
+  await l.clearWords();
+  await l.importWords(allWords());
+  cache.clear();
+}
+
+export async function addWords(words) {
+  const l = await getLinter();
+  await l.importWords(words);
+  cache.clear();
+}
+
+export async function listRules() {
+  const l = await getLinter();
+  const descriptions = await l.getLintDescriptions?.().catch(() => ({})) ?? {};
+  const disabled = new Set(getSettings().disabledRules);
+  return Object.keys(await l.getLintConfig()).sort().map((name) => ({
+    name, description: descriptions[name] || '', enabled: !disabled.has(name),
+  }));
+}
+
+// Harper reports positions in Unicode characters; JavaScript strings count UTF-16 units.
+function codePointToUtf16(text) {
+  if (!/[\uD800-\uDFFF]/.test(text)) return (i) => i;
+  const map = [];
+  let u = 0;
+  for (const ch of text) { map.push(u); u += ch.length; }
+  map.push(u);
+  return (i) => map[Math.min(i, map.length - 1)];
+}
+
+const SEVERITY = { Spelling: 'error', Typo: 'error' };
+
+async function lintParagraph(l, para) {
+  if (cache.has(para)) return cache.get(para);
+  const conv = codePointToUtf16(para);
+  const organized = await l.organizedLints(para, { language: 'plaintext' });
+  const results = [];
+  for (const [rule, lints] of Object.entries(organized)) {
+    for (const lint of lints) {
+      const span = lint.span();
+      const from = conv(span.start);
+      const to = conv(span.end);
+      const kind = lint.lint_kind();
+      results.push({
+        from, to, rule, kind,
+        source: kind === 'Spelling' ? 'spelling' : 'grammar',
+        severity: SEVERITY[kind] || 'warning',
+        message: lint.message(),
+        suggestions: lint.suggestions().filter((sg) => !BLOCKED_SUGGESTIONS.test(sg.get_replacement_text())).slice(0, 6).map((sg) => {
+          const kindNum = sg.kind();
+          const text = sg.get_replacement_text();
+          // 0 replace, 1 remove, 2 insert after
+          if (kindNum === 1) return { label: 'Remove', from, to, insert: '' };
+          if (kindNum === 2) return { label: `Insert "${text}"`, from: to, to, insert: text };
+          return { label: text, from, to, insert: text };
+        }),
+      });
+    }
+  }
+  if (cache.size > CACHE_LIMIT) cache.clear();
+  cache.set(para, results);
+  return results;
+}
+
+let compiledRules = null;
+let compiledRulesText = null;
+function styleRules() {
+  const text = readRulesText();
+  if (text !== compiledRulesText) {
+    compiledRulesText = text;
+    try {
+      compiledRules = JSON.parse(text).flatMap((r) => {
+        try {
+          const flags = (r.flags || 'g').includes('g') ? (r.flags || 'g') : `${r.flags}g`;
+          return [{ ...r, re: new RegExp(r.pattern, flags) }];
+        } catch { return []; }
+      });
+    } catch { compiledRules = []; }
+  }
+  return compiledRules;
+}
+
+function applyStyleRules(text, masked) {
+  const out = [];
+  for (const rule of styleRules()) {
+    rule.re.lastIndex = 0;
+    let m;
+    while ((m = rule.re.exec(text))) {
+      if (m[0].length === 0) { rule.re.lastIndex++; continue; }
+      let from = m.index;
+      let to = m.index + m[0].length;
+      if (rule.highlight) {
+        const at = m[0].toLowerCase().lastIndexOf(rule.highlight.toLowerCase());
+        if (at >= 0) { from = m.index + at; to = from + rule.highlight.length; }
+      }
+      if (touchesMasked(masked, from, to)) continue;
+      const suggestions = typeof rule.replacement === 'string'
+        ? [{ label: rule.replacement === '' ? 'Remove' : rule.replacement, from, to, insert: matchCase(text.slice(from, to), rule.replacement) }]
+        : [];
+      out.push({ from, to, rule: `style: ${rule.pattern}`, kind: 'Style', source: 'style', severity: 'info', message: rule.message, suggestions });
+    }
+  }
+  return out;
+}
+
+function matchCase(original, replacement) {
+  if (replacement && original[0] && original[0] === original[0].toUpperCase() && original[0] !== original[0].toLowerCase()) {
+    return replacement[0].toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+/**
+ * Check a LaTeX document. Returns diagnostics with offsets into the original text.
+ * Paragraphs are cached, so re-checking after a small edit only re-checks that paragraph.
+ */
+export async function checkLatex(source) {
+  const l = await getLinter();
+  const { text, masked } = maskLatex(source);
+  const diagnostics = [];
+  const paraRe = /\n[ \t\r]*\n/g;
+  let start = 0;
+  const spans = [];
+  let m;
+  while ((m = paraRe.exec(text))) { spans.push([start, m.index]); start = m.index + m[0].length; }
+  spans.push([start, text.length]);
+
+  for (const [a, b] of spans) {
+    const para = text.slice(a, b);
+    if (!/[A-Za-z]{2}/.test(para)) continue;
+    for (const d of await lintParagraph(l, para)) {
+      const from = a + d.from;
+      const to = a + d.to;
+      if (to <= from) continue;
+      if (!source.slice(from, to).trim()) continue;              // spacing complaints: LaTeX ignores extra spaces
+      if (touchesMasked(masked, from, to)) continue;              // lint overlaps a command/math: unreliable
+      diagnostics.push({
+        ...d, from, to,
+        suggestions: d.suggestions.map((s) => ({ ...s, from: a + s.from, to: a + s.to })),
+        word: d.source === 'spelling' ? source.slice(from, to) : undefined,
+      });
+    }
+  }
+  diagnostics.push(...applyStyleRules(text, masked));
+  diagnostics.sort((x, y) => x.from - y.from);
+  return diagnostics;
+}

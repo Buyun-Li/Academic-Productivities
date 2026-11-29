@@ -24,3 +24,6 @@ node_modules/
 *.synctex.gz
 *.fdb_latexmk
 *.fls
+
+# Folio build output
+latex-editor/public/

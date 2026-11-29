@@ -1,0 +1,307 @@
+// Dialogs: settings, Overleaf clone, reviewer-comment import, rewrite, diffs.
+import { h, get, post, put, dialog, toast, enc, wordDiff, renderDiff } from './ui.js';
+
+// ---------------- Settings ----------------
+export async function openSettings(app, startTab = 'general') {
+  const [settings, env, dict, rules] = await Promise.all([
+    get('/api/settings'), get('/api/environment').catch(() => ({})), get('/api/dictionary'), get('/api/style-rules'),
+  ]);
+  let grammarRules = null;
+  const changes = {};
+  const set = (k, v) => { changes[k] = v; };
+
+  return dialog('Settings', (close) => {
+    const tabs = ['general', 'overleaf', 'checker', 'rewrite'];
+    const labels = { general: 'General', overleaf: 'Overleaf', checker: 'Writing checker', rewrite: 'Rewrite (AI)' };
+    const sections = {};
+    const tabBar = h('div.tabs', tabs.map((t) => h('button', { 'data-tab': t, onclick: () => show(t) }, labels[t])));
+    const show = (t) => {
+      for (const k of tabs) sections[k].classList.toggle('hidden', k !== t);
+      tabBar.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
+      if (t === 'checker' && !grammarRules) loadGrammarRules();
+    };
+    const status = (ok, yes, no) => h('span', { class: ok ? 'ok' : 'no', style: { color: ok ? 'var(--ok)' : 'var(--warn)' } }, ok ? `✓ ${yes}` : `• ${no}`);
+
+    // General
+    const mainSelect = app.project ? h('select', { onchange: (e) => app.setMainFile(e.target.value) },
+      app.texFiles().map((f) => h('option', { value: f, selected: f === app.mainFile }, f))) : null;
+    sections.general = h('div.stack',
+      h('div.card.small', h('div.stack',
+        h('b', 'This computer'),
+        h('div', status(env.tex, `LaTeX: ${env.tex || ''}`, 'LaTeX not found: install MiKTeX (miktex.org) or set the folder below')),
+        h('div', status(env.latexmk, 'latexmk works', 'latexmk unavailable (fine: Folio runs the steps itself)')),
+        h('div', status(env.git, `Git: ${env.git || ''}`, 'Git not found: install Git for Windows (git-scm.com) to sync with Overleaf')),
+        h('div', status(env.synctex, 'SyncTeX found (PDF ↔ source jumping)', 'SyncTeX not found')))),
+      mainSelect ? h('label.field', 'Main file of this project', mainSelect, h('span.hint', 'The file Folio compiles.')) : null,
+      h('div.grid2',
+        h('label.field', 'LaTeX engine',
+          h('select', { onchange: (e) => set('engine', e.target.value) },
+            ['pdflatex', 'xelatex', 'lualatex'].map((x) => h('option', { value: x, selected: settings.engine === x }, x)))),
+        h('label.field', 'How to compile',
+          h('select', { onchange: (e) => set('compileMethod', e.target.value) },
+            h('option', { value: 'auto', selected: settings.compileMethod !== 'direct' }, 'Automatic (latexmk if it works)'),
+            h('option', { value: 'direct', selected: settings.compileMethod === 'direct' }, 'Run LaTeX + BibTeX directly')))),
+      h('label.field', 'TeX programs folder (optional)',
+        h('input', { type: 'text', value: settings.texBinDir, placeholder: 'Leave empty if LaTeX already works from a terminal', onchange: (e) => set('texBinDir', e.target.value.trim()) }),
+        h('span.hint', 'MiKTeX usually installs to C:\\Users\\<you>\\AppData\\Local\\Programs\\MiKTeX\\miktex\\bin\\x64')),
+      h('label.field', 'Projects folder',
+        h('input', { type: 'text', value: settings.workspaceDir, onchange: (e) => set('workspaceDir', e.target.value.trim()) }),
+        h('span.hint', 'Where Folio keeps your local copies of projects.')),
+      h('div.grid2',
+        h('label.field', 'Editor font size',
+          h('input', { type: 'number', min: 10, max: 28, value: settings.fontSize, onchange: (e) => set('fontSize', Number(e.target.value) || 14) })),
+        h('label.check', { style: { marginTop: '22px' } },
+          h('input', { type: 'checkbox', checked: settings.vimMode, onchange: (e) => set('vimMode', e.target.checked) }), 'Vim key bindings')),
+      h('p.small.muted', { style: { margin: 0 } }, `Settings, your dictionary and style rules are stored in ${settings.appDir}.`));
+
+    // Overleaf
+    const tokenInput = h('input', { type: 'password', placeholder: settings.hasOverleafToken ? '•••••••• (saved; paste a new one to replace)' : 'Paste your Overleaf Git token', autocomplete: 'off' });
+    sections.overleaf = h('div.stack',
+      h('div.note', h('b', 'How syncing works. '),
+        'Folio keeps a copy of each Overleaf project on this computer. "Sync" saves your edits, brings in your coauthors\' edits from Overleaf, and sends yours back, using Overleaf\'s Git feature (included with Overleaf premium). Coauthors keep using overleaf.com as usual.'),
+      h('label.field', 'Overleaf Git authentication token', tokenInput,
+        h('span.hint', 'On overleaf.com: click your account (top right) → Account Settings → Git Integration → "Generate token". Copy it and paste it here. It is stored only on this computer.')),
+      settings.hasOverleafToken ? h('button.btn.sm.danger', { style: { alignSelf: 'flex-start' }, onclick: async () => { await put('/api/settings', { overleafToken: '' }); toast('Token removed.'); close(); } }, 'Remove saved token') : null,
+      h('div.grid2',
+        h('label.field', 'Your name (for sync history)', h('input', { type: 'text', value: settings.gitUserName, onchange: (e) => set('gitUserName', e.target.value.trim()) })),
+        h('label.field', 'Your email (for sync history)', h('input', { type: 'text', value: settings.gitUserEmail, onchange: (e) => set('gitUserEmail', e.target.value.trim()) }))));
+    tokenInput.addEventListener('change', () => { if (tokenInput.value.trim()) set('overleafToken', tokenInput.value.trim()); });
+
+    // Writing checker
+    const dictArea = h('textarea', { rows: 8, value: dict.join('\n') });
+    const rulesArea = h('textarea', { rows: 12, value: rules.text, spellcheck: false });
+    const rulesError = h('div.note.error.hidden');
+    const ruleList = h('div.rule-list', h('span.muted.small', 'Loading…'));
+    async function loadGrammarRules() {
+      grammarRules = await get('/api/grammar-rules');
+      ruleList.textContent = '';
+      for (const r of grammarRules) {
+        ruleList.append(h('label.check', { title: r.description.replace(/<[^>]+>/g, '') },
+          h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { r.enabled = e.target.checked; set('disabledRules', grammarRules.filter((x) => !x.enabled).map((x) => x.name)); } }),
+          r.name.replace(/([a-z])([A-Z])/g, '$1 $2')));
+      }
+    }
+    sections.checker = h('div.stack',
+      h('div.note', 'Grammar and spelling are checked on this computer by Harper, an open-source checker. Nothing is sent anywhere. Red = spelling, blue = grammar, purple dotted = your style rules.'),
+      h('div.grid2',
+        h('label.check', h('input', { type: 'checkbox', checked: settings.checkerEnabled, onchange: (e) => set('checkerEnabled', e.target.checked) }), 'Check my writing as I type'),
+        h('label.field', 'English variety',
+          h('select', { onchange: (e) => set('dialect', e.target.value) },
+            ['American', 'British', 'Canadian', 'Australian', 'Indian'].map((d) => h('option', { value: d, selected: settings.dialect === d }, d))))),
+      h('label.field', 'Personal dictionary', dictArea, h('span.hint', 'One word per line. These are never marked as misspelled. Tip: use "Add to dictionary" on an underlined word.')),
+      h('label.field', 'Your style rules', rulesArea,
+        h('span.hint', h('span', 'A list of rules. Each has a "pattern" (a ', h('a', { href: 'https://regexone.com', target: '_blank' }, 'regular expression'), '), a "message", and optionally a "replacement". Example: '),
+          h('code', '{ "pattern": "\\\\bleverage\\\\b", "flags": "gi", "message": "Prefer \\"use\\".", "replacement": "use" }'))),
+      rulesError,
+      h('div.field', h('b.small', 'Built-in grammar checks'), ruleList));
+
+    // Rewrite
+    const ollama = env.ollama || {};
+    sections.rewrite = h('div.stack',
+      h('div.note', 'Select text in the editor and press ', h('kbd', 'Alt'), '+', h('kbd', 'R'), ' (or the Rewrite button) to get a suggested rewrite. Folio uses a language model running on this computer through Ollama, so your text stays private.'),
+      h('div.card.small', ollama.running
+        ? h('div', status(true, `Ollama is running. Installed models: ${ollama.models.join(', ') || 'none yet'}`))
+        : h('div.stack', status(false, '', 'Ollama is not running.'),
+          h('ol', { style: { margin: '0', paddingLeft: '18px' } },
+            h('li', 'Install Ollama from ', h('a', { href: 'https://ollama.com/download', target: '_blank' }, 'ollama.com/download'), '.'),
+            h('li', 'Open PowerShell and run ', h('code', `ollama pull ${settings.ollamaModel}`), ' (a one-time download of a few GB).'),
+            h('li', 'Ollama then runs in the background whenever your PC is on.')))),
+      h('div.grid2',
+        h('label.field', 'Model', h('input', { type: 'text', value: settings.ollamaModel, onchange: (e) => set('ollamaModel', e.target.value.trim()) }),
+          h('span.hint', 'llama3.1:8b works on most laptops; qwen2.5:14b or gemma3:12b write better if you have 16 GB+ of memory.')),
+        h('label.field', 'Ollama address', h('input', { type: 'text', value: settings.ollamaUrl, onchange: (e) => set('ollamaUrl', e.target.value.trim()) }))));
+
+    const save = async () => {
+      try {
+        if (Object.keys(changes).length) await put('/api/settings', changes);
+        if (dictArea.value.split('\n').map((s) => s.trim()).filter(Boolean).join('\n') !== dict.join('\n')) {
+          await put('/api/dictionary', { words: dictArea.value.split('\n') });
+        }
+        if (rulesArea.value !== rules.text) await put('/api/style-rules', { text: rulesArea.value });
+        close(true);
+        await app.reloadSettings();
+        toast('Settings saved.', 'ok');
+      } catch (e) {
+        rulesError.textContent = e.message;
+        rulesError.classList.remove('hidden');
+        show('checker');
+      }
+    };
+    setTimeout(() => show(startTab), 0);
+    return {
+      body: [tabBar, ...tabs.map((t) => sections[t])],
+      footer: [h('button.btn', { onclick: () => close() }, 'Cancel'), h('button.btn.primary', { onclick: save }, 'Save')],
+    };
+  }, { wide: true });
+}
+
+// ---------------- Open from Overleaf ----------------
+export function openCloneDialog(app, hasToken) {
+  return dialog('Open a project from Overleaf', (close) => {
+    const url = h('input', { type: 'text', placeholder: 'https://www.overleaf.com/project/…' });
+    const name = h('input', { type: 'text', placeholder: 'e.g. jmlr-2026-revision' });
+    const token = h('input', { type: 'password', placeholder: 'Paste your Overleaf Git token', autocomplete: 'off' });
+    const error = h('div.note.error.hidden');
+    const go = h('button.btn.primary', 'Download project');
+    go.onclick = async () => {
+      error.classList.add('hidden');
+      go.disabled = true;
+      go.textContent = 'Downloading…';
+      try {
+        if (!hasToken && token.value.trim()) await put('/api/settings', { overleafToken: token.value.trim() });
+        const r = await post('/api/projects/clone', { url: url.value, name: name.value });
+        close(r.name);
+      } catch (e) {
+        error.textContent = e.message;
+        error.classList.remove('hidden');
+        go.disabled = false;
+        go.textContent = 'Download project';
+      }
+    };
+    return {
+      body: [
+        h('label.field', 'Overleaf project address', url, h('span.hint', 'Open the project on overleaf.com and copy the address from the browser bar.')),
+        h('label.field', 'Folder name on this computer (optional)', name),
+        hasToken ? null : h('label.field', 'Overleaf Git token (one-time setup)', token,
+          h('span.hint', 'On overleaf.com: Account Settings → Git Integration → Generate token. Saved on this computer for next time.')),
+        error,
+      ],
+      footer: [h('button.btn', { onclick: () => close() }, 'Cancel'), go],
+    };
+  });
+}
+
+// ---------------- Import reviewer comments ----------------
+export function openImportComments(app) {
+  const reviews = app.reviews;
+  const existingTargets = app.texFiles().map((f) => ({ project: app.project, file: f }));
+  const current = reviews?.response;
+  return dialog('Add reviewer comments to the response letter', (close) => {
+    const reviewer = h('input', { type: 'text', value: suggestReviewer(reviews), style: { width: '110px' } });
+    const raw = h('textarea', { rows: 9, placeholder: 'Paste the reviewer\'s comments here (from the decision email or the journal website).', style: { fontFamily: 'var(--sans)' } });
+    const list = h('div.stack');
+    const target = h('select',
+      current ? h('option', { value: `${current.project}\u0001${current.file}` }, `${current.file}${current.project !== app.project ? ` (in ${current.project})` : ''}`) : null,
+      existingTargets.filter((t) => !current || t.file !== current.file || t.project !== current.project)
+        .map((t) => h('option', { value: `${t.project}\u0001${t.file}` }, t.file)),
+      h('option', { value: 'new', selected: !current }, 'New file: response.tex'));
+    let items = [];
+    const renderList = () => {
+      list.textContent = '';
+      const prefix = /\d$/.test(reviewer.value) ? `${reviewer.value}.` : reviewer.value;
+      items.forEach((item, k) => {
+        const ta = h('textarea', { rows: 2, value: item.text, oninput: (e) => { item.text = e.target.value; } });
+        const num = h('input', { type: 'number', min: 0, value: item.n, title: 'Comment number', style: { width: '58px', padding: '4px 6px' }, onchange: (e) => { item.n = Math.max(0, Number(e.target.value) || 0); renderList(); } });
+        list.append(h('div.split-item',
+          h('div.stack', { style: { gap: '4px', alignItems: 'center' } }, h('span.rv-id', `${prefix}${item.n}`), num), ta,
+          h('div.stack', { style: { gap: '2px' } },
+            k > 0 ? h('button.btn.sm.ghost', { title: 'Merge with the previous comment', onclick: () => { items[k - 1].text += ` ${item.text}`; items.splice(k, 1); renderList(); } }, '⤒') : null,
+            h('button.btn.sm.ghost', { title: 'Remove', onclick: () => { items.splice(k, 1); renderList(); } }, '✕'))));
+      });
+      const ids = items.map((i) => i.n);
+      const dup = ids.find((n, i) => ids.indexOf(n) !== i);
+      add.disabled = !items.length || dup !== undefined;
+      if (dup !== undefined) list.append(h('div.note.warn.small', `Two comments are numbered ${dup}. Give each a different number.`));
+      add.textContent = items.length ? `Add ${items.length} comment${items.length === 1 ? '' : 's'}` : 'Add comments';
+    };
+    reviewer.addEventListener('input', renderList);
+    const split = h('button.btn', { onclick: async () => { items = (await post('/api/reviews/split', { text: raw.value })).comments; renderList(); } }, 'Split into comments');
+    const add = h('button.btn.primary', { disabled: true }, 'Add comments');
+    add.onclick = async () => {
+      let t;
+      if (target.value === 'new') t = { project: app.project, file: 'response.tex' };
+      else { const [project, file] = target.value.split('\u0001'); t = { project, file }; }
+      try {
+        const r = await post(`/api/projects/${enc(app.project)}/reviews/add`, { reviewer: reviewer.value, comments: items, target: t });
+        close(r);
+      } catch (e) { toast(e.message, 'error'); }
+    };
+    return {
+      body: [
+        h('div.note.small', 'Folio splits the text into numbered comments and adds each one to your response letter with a tag like ', h('code', '%@R1.3'),
+          '. Put the same tag in the manuscript where you made the change (Reviews panel → "Tag here") and the two are linked: Ctrl+click a tag to jump between them.'),
+        h('div.row', h('label.field', { style: { flex: 'none' } }, 'Reviewer', reviewer), h('label.field.grow', 'Response letter', target)),
+        raw, h('div.row', split, h('span.small.muted', 'Check the split below; you can edit, merge or remove comments.')), list,
+      ],
+      footer: [h('button.btn', { onclick: () => close() }, 'Cancel'), add],
+    };
+  }, { wide: true });
+}
+
+function suggestReviewer(reviews) {
+  if (!reviews?.comments?.length) return 'R1';
+  const nums = reviews.comments.map((c) => Number((c.id.match(/^R(\d+)/) || [])[1] || 0));
+  return `R${Math.max(0, ...nums) + 1}`;
+}
+
+// ---------------- Rewrite ----------------
+export async function openRewrite(app) {
+  const sel = app.editor.selection();
+  if (!sel.text.trim()) { toast('Select the text you want to rewrite first.'); return; }
+  const modes = await get('/api/rewrite/modes').catch(() => ({}));
+  const names = { grammar: 'Fix grammar', concise: 'More concise', clear: 'Clearer', formal: 'More formal', response: 'Reviewer reply' };
+  const file = app.editor.file;
+  await dialog('Rewrite selection', (close) => {
+    const status = h('div');
+    const custom = h('input', { type: 'text', placeholder: 'Or describe your own: e.g. "shorten to two sentences"', onkeydown: (e) => { if (e.key === 'Enter') run('custom'); } });
+    let suggestion = '';
+    const accept = h('button.btn.primary', { disabled: true }, 'Replace selection');
+    const buttons = Object.keys(modes).map((m) => h('button.btn.sm', { 'data-mode': m, onclick: () => run(m) }, names[m] || m));
+    async function run(mode) {
+      buttons.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+      status.replaceChildren(h('div.row.muted', h('span.spinner'), 'Rewriting on this computer… (the first run loads the model and can take a minute)'));
+      accept.disabled = true;
+      try {
+        const r = await post('/api/rewrite', { text: sel.text, mode, instruction: custom.value });
+        suggestion = r.suggestion;
+        status.replaceChildren(h('div.compare',
+          h('div', h('h3', 'Original'), sel.text),
+          h('div.wdiff', h('h3', `Suggestion · ${r.model}`), renderDiff(wordDiff(sel.text, suggestion)))));
+        accept.disabled = false;
+      } catch (e) {
+        status.replaceChildren(h('div.note.warn', e.message));
+      }
+    }
+    accept.onclick = () => {
+      if (app.editor.file !== file || !app.editor.replace(sel.from, sel.to, suggestion, sel.text)) {
+        navigator.clipboard?.writeText(suggestion);
+        toast('The text changed meanwhile, so the suggestion was copied to the clipboard instead.');
+      }
+      close(true);
+    };
+    return {
+      body: [h('div.mode-buttons', buttons), custom, status],
+      footer: [h('button.btn', { onclick: () => { navigator.clipboard?.writeText(suggestion); toast('Copied.'); } }, 'Copy'), h('button.btn', { onclick: () => close() }, 'Cancel'), accept],
+    };
+  }, { wide: true });
+}
+
+// ---------------- Diff viewer ----------------
+export async function openDiff(app, hash, title) {
+  const { diff } = await get(`/api/projects/${enc(app.project)}/git/diff${hash ? `?hash=${hash}` : ''}`);
+  return dialog(title, (close) => ({
+    body: diff.trim() ? renderGitWordDiff(diff) : h('p.muted', 'No changes.'),
+    footer: h('button.btn', { onclick: () => close() }, 'Close'),
+  }), { wide: true });
+}
+
+function renderGitWordDiff(text) {
+  const out = h('div.diff');
+  for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git')) { out.append(h('div.file', line.replace(/^diff --git a\/(.*) b\/.*$/, '$1'))); continue; }
+    if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename )/.test(line)) continue;
+    if (line.startsWith('@@')) { out.append(h('div.hunk', line.replace(/^@@ -(\d+).*?\+(\d+).*@@.*/, '… line $2 …'))); continue; }
+    const row = h('div');
+    const re = /\[-([\s\S]*?)-\]|\{\+([\s\S]*?)\+\}/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(line))) {
+      row.append(line.slice(last, m.index));
+      row.append(m[1] !== undefined ? h('del', m[1]) : h('ins', m[2]));
+      last = re.lastIndex;
+    }
+    row.append(line.slice(last) || '\u200b');
+    out.append(row);
+  }
+  return out;
+}

@@ -1,0 +1,95 @@
+# Folio: a local LaTeX editor that syncs with Overleaf
+
+Folio runs on your own computer and opens in your web browser. You write and compile LaTeX locally (fast, works offline), and a **Sync** button exchanges changes with your Overleaf projects, so coauthors keep using overleaf.com as usual.
+
+What it adds beyond Overleaf:
+
+- **Private writing checker.** Grammar and spelling are checked on your computer (by [Harper](https://writewithharper.com), open source), with a **personal dictionary** and **your own style rules** (e.g. "utilize → use"). Nothing is uploaded.
+- **Rewrite suggestions** (optional). Select text and press <kbd>Alt</kbd>+<kbd>R</kbd>: a language model running on your computer ([Ollama](https://ollama.com)) suggests a clearer, shorter, or more formal version and shows exactly what changed.
+- **Reviewer comments linked to the manuscript.** Paste a referee report; Folio numbers each comment (R1.1, R1.2, …) in a response letter. Tag the places you changed in the manuscript, and jump between comment and change with <kbd>Ctrl</kbd>+click. A panel shows which comments are answered and which still need work.
+- The basics: syntax highlighting, autocomplete for `\ref` / `\cite` / environments, PDF preview with click-to-source (SyncTeX), error list, history and word-level diffs of every sync, Vim keys (optional).
+
+---
+
+## Install (Windows, once)
+
+You already have MiKTeX. You also need:
+
+1. **Node.js** (runs Folio): download the **LTS** installer from <https://nodejs.org> and accept the defaults.
+2. **Git for Windows** (talks to Overleaf): download from <https://git-scm.com/download/win> and accept the defaults.
+3. **Folio itself**: in PowerShell, run
+   ```powershell
+   git clone https://github.com/Buyun-Li/Academic-Productivities.git "$HOME\Academic-Productivities"
+   ```
+   (or on GitHub: *Code → Download ZIP*, and unzip it somewhere).
+4. In MiKTeX Console → **Settings**, set *"Missing packages"* to **"Always install"**, so compiling never stops to ask.
+
+## Start Folio
+
+Double-click **`latex-editor\start.bat`**. The first start installs Folio's components (about a minute); after that it opens your browser at <http://localhost:4417>.
+Keep the black window open while you work; close it to stop Folio.
+
+> Tip: right-click `start.bat` → *Send to* → *Desktop (create shortcut)*.
+
+## Connect Overleaf (once)
+
+1. On overleaf.com, click **Account → Account Settings → Git Integration → Generate token**, and copy the token.
+2. In Folio: **Open from Overleaf**, paste the project's address (e.g. `https://www.overleaf.com/project/64a1…`) and the token. The token is saved on your computer only.
+
+Folio downloads the project into `Documents\FolioProjects\<name>`.
+
+## Everyday use
+
+| To… | Do this |
+|---|---|
+| Compile | <kbd>Ctrl</kbd>+<kbd>S</kbd> or the **Compile** button (files also save automatically) |
+| Get coauthors' changes and send yours | **Sync** (the number on it = files you changed since the last sync) |
+| See where you are in the PDF | <kbd>Alt</kbd>+<kbd>J</kbd> |
+| Jump from the PDF to the source | double-click in the PDF |
+| Fix an underlined word | hover it and pick a suggestion, *Add to dictionary*, or *Turn off this check* (<kbd>F8</kbd> jumps to the next one) |
+| Rewrite a passage | select it, <kbd>Alt</kbd>+<kbd>R</kbd> |
+| See what changed | **History** tab → click any sync |
+
+**If Sync reports a conflict** (you and a coauthor edited the same lines): the file opens with both versions between `<<<<<<<` and `>>>>>>>` markers. Keep the text you want, delete the markers, and press **Sync** again.
+
+## Responding to reviewers
+
+1. **Reviews** tab → **+ Add reviewer comments**. Choose the reviewer (R1, R2, E for editor…), paste their report, press **Split into comments**, check the split, and **Add**. Folio creates (or extends) `response.tex` with one block per comment, each starting with a tag like `%@R1.3`, the comment in italics, and `Response. TODO`.
+2. Write your responses in place of `TODO`. The panel shows which comments still say TODO.
+3. In the manuscript, put the cursor on text you changed for a comment and click **Tag here** next to that comment. This adds `%@R1.3` at the end of the line. A tag can also go inside an existing comment: `% shortened, see @R1.3`.
+4. <kbd>Ctrl</kbd>+click a tag to jump between the comment and the manuscript (repeat to visit each tagged place); hover a tag to read the comment.
+
+Tags are LaTeX comments, so they never appear in the PDF and do not bother coauthors on Overleaf. If your response letter lives in a separate Overleaf project, download both projects into Folio and pick the letter from the *Response letter* list in the Reviews tab (it lists `.tex` files from all your projects).
+
+## Optional: rewrite suggestions with a local AI model
+
+1. Install Ollama from <https://ollama.com/download>.
+2. In PowerShell: `ollama pull llama3.1:8b` (a one-time download of about 5 GB).
+3. That's it: select text in Folio and press <kbd>Alt</kbd>+<kbd>R</kbd>. With 16 GB+ of memory, `qwen2.5:14b` or `gemma3:12b` write better; change the model in **Settings → Rewrite**.
+
+## Your settings and files
+
+- Projects: `Documents\FolioProjects` (changeable in Settings).
+- Settings, personal dictionary (`dictionary.txt`), style rules (`style-rules.json`) and compiled PDFs: `%APPDATA%\Folio`. Copy `dictionary.txt` and `style-rules.json` to keep them on another computer.
+- Style rules are a list like this (patterns are [regular expressions](https://regexone.com)):
+  ```json
+  { "pattern": "\\bleverage\\b", "flags": "gi", "message": "Prefer \"use\".", "replacement": "use" }
+  ```
+
+## Troubleshooting
+
+- **"Could not run pdflatex"**: set **Settings → General → TeX programs folder** to MiKTeX's `bin\x64` folder, usually `C:\Users\<you>\AppData\Local\Programs\MiKTeX\miktex\bin\x64` (or `C:\Program Files\MiKTeX\miktex\bin\x64`).
+- **"Overleaf refused the login"**: generate a new token on Overleaf and paste it in **Settings → Overleaf**.
+- **A package is missing**: see step 4 of *Install*, or install it in MiKTeX Console → Packages.
+- **Port 4417 is busy**: Folio is probably already running; open <http://localhost:4417>.
+
+## For developers
+
+```bash
+npm install
+npm test        # unit + integration tests (checker, LaTeX masking, log parsing, reviews, Git sync)
+npm start       # builds client/ into public/ and serves http://localhost:4417
+```
+
+Layout: `server/` (Express API: projects, compile, Git sync, checker, reviews, rewrite), `client/` (CodeMirror 6 editor, pdf.js viewer, UI), `test/`.
+The server listens on 127.0.0.1 only and rejects requests from other websites.
