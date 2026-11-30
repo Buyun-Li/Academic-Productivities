@@ -16,8 +16,9 @@ import { compile, pdfPath, forwardSearch, inverseSearch, run } from './compile.j
 import * as git from './git.js';
 import { checkLatex, warmUp, addWords, reloadDictionary, listRules } from './checker/index.js';
 import * as languageTool from './checker/languagetool.js';
+import * as vale from './checker/vale.js';
 import { reviewMap, splitComments, responseSkeleton, addToResponseFile } from './reviews.js';
-import { rewrite, rewriteStatus, MODES } from './rewrite.js';
+import { rewrite, rewriteStatus, modeLabels } from './rewrite.js';
 
 ensureAppDir();
 const settings = getSettings();
@@ -205,6 +206,22 @@ app.put('/api/style-rules', wrap((req) => {
 app.get('/api/grammar-rules', wrap(() => listRules()));
 app.get('/api/languagetool', wrap(() => languageTool.status()));
 app.post('/api/languagetool/install', wrap(() => { languageTool.install(); return languageTool.status(); }));
+app.get('/api/vale', wrap(() => vale.status()));
+app.post('/api/vale/install', wrap(() => { vale.install(); return vale.status(); }));
+app.get('/api/vale/rules', wrap(() => vale.listRules()));
+/** "Turn off this check" from an underline, for any of the checkers. */
+app.post('/api/checker/disable-rule', wrap((req) => {
+  const rule = String(req.body.rule || '');
+  if (!rule) throw new HttpError(400, 'Missing rule.');
+  const s = getSettings();
+  if (rule.startsWith('Vale:')) {
+    const name = rule.slice(5);
+    updateSettings({ valeRules: { ...(s.valeRules || {}), [name]: false } });
+    return { label: name };
+  }
+  updateSettings({ disabledRules: [...new Set([...(s.disabledRules || []), rule])] });
+  return { label: rule.replace(/^LT:/, '').replace(/^style: /, '') };
+}));
 
 // ---- Reviewer responses ----
 app.get('/api/projects/:p/reviews', wrap((req) => reviewMap(req.params.p)));
@@ -225,8 +242,22 @@ app.post('/api/projects/:p/reviews/add', wrap((req) => {
 
 // ---- Local rewrite model ----
 app.get('/api/rewrite/status', wrap(() => rewriteStatus()));
-app.get('/api/rewrite/modes', wrap(() => MODES));
-app.post('/api/rewrite', wrap((req) => rewrite(String(req.body.text || ''), req.body.mode, req.body.instruction)));
+app.get('/api/rewrite/modes', wrap(() => modeLabels()));
+app.post('/api/rewrite', wrap((req) => {
+  const b = req.body || {};
+  const list = (x) => (Array.isArray(x) ? x.map(String).slice(0, 30) : []);
+  return rewrite(String(b.text || ''), {
+    mode: b.mode,
+    instruction: b.instruction,
+    docText: typeof b.docText === 'string' ? b.docText : '',
+    from: Number(b.from) || 0,
+    to: Number(b.to) || 0,
+    project: typeof b.project === 'string' && b.project ? b.project : undefined,
+    avoid: list(b.avoid),
+    keep: list(b.keep),
+    another: Boolean(b.another),
+  });
+}));
 
 // ---- The editor page ----
 app.use(express.static(PUBLIC_DIR, { index: 'index.html' }));

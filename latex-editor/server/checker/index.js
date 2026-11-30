@@ -4,6 +4,7 @@ import { LocalLinter, Dialect } from 'harper.js';
 import { binaryInlined } from 'harper.js/binaryInlined';
 import { maskLatex, touchesMasked } from './latex-text.js';
 import * as languageTool from './languagetool.js';
+import * as vale from './vale.js';
 import fs from 'node:fs';
 import { getSettings, readDictionary, readRulesText } from '../config.js';
 
@@ -14,6 +15,11 @@ const ACADEMIC_WORDS = fs.readFileSync(new URL('./academic-words.txt', import.me
 const BLOCKED_SUGGESTIONS = /^(dip)?shit|fuck|cunt|bitch|bastard|whore|slut|dick(head)?s?$|cock|piss|wank|twat|nigg|fag|retard/i;
 
 const allWords = () => [...ACADEMIC_WORDS, ...readDictionary()];
+let acceptedCache = { at: 0, set: new Set() };
+function acceptedWords() {
+  if (Date.now() - acceptedCache.at > 5000) acceptedCache = { at: Date.now(), set: new Set(allWords()) };
+  return acceptedCache.set;
+}
 
 let linter = null;
 let linterReady = null;
@@ -165,6 +171,14 @@ function matchCase(original, replacement) {
   return replacement;
 }
 
+// "Sentence should start with a capital" is wrong after abbreviations that end with a full stop.
+const ABBREVIATION_BEFORE = /(?:^|[\s(])(?:fig|figs|eq|eqs|sec|secs|ch|chap|thm|lem|prop|cor|def|defn|alg|tab|app|appx|ref|refs|ex|no|nos|vol|pp|al|e\.g|i\.e|cf|vs|etc|resp|approx|ca|resp|w\.r\.t|viz|esp|incl)\.\s*$/i;
+const CAPITALIZATION_RULES = /^(SentenceCapitalization|LT:UPPERCASE_SENTENCE_START)$/;
+function falseCapitalization(d, text) {
+  if (!CAPITALIZATION_RULES.test(d.rule)) return false;
+  return ABBREVIATION_BEFORE.test(text.slice(Math.max(0, d.from - 40), d.from));
+}
+
 /**
  * Check a LaTeX document. Returns diagnostics with offsets into the original text.
  * Paragraphs are cached, so re-checking after a small edit only re-checks that paragraph.
@@ -181,7 +195,8 @@ export async function checkLatex(source) {
   spans.push([start, text.length]);
 
   const prose = spans.filter(([a, b]) => /[A-Za-z]{2}/.test(text.slice(a, b)));
-  const ltPromise = languageTool.checkParagraphs(source, masked, prose); // runs alongside Harper
+  const ltPromise = languageTool.checkParagraphs(source, masked, prose); // these run alongside Harper
+  const valePromise = vale.checkParagraphs(text, prose);
 
   for (const [a, b] of prose) {
     const para = text.slice(a, b);
@@ -191,6 +206,9 @@ export async function checkLatex(source) {
       if (to <= from) continue;
       if (!source.slice(from, to).trim()) continue;              // spacing complaints: LaTeX ignores extra spaces
       if (touchesMasked(masked, from, to)) continue;              // lint overlaps a command/math: unreliable
+      if (falseCapitalization({ rule: d.rule, from }, text)) continue;
+      // "et" is not "ET": accepted words and your dictionary words are right as written.
+      if (d.kind === 'Capitalization' && acceptedWords().has(source.slice(from, to))) continue;
       diagnostics.push({
         ...d, from, to,
         suggestions: d.suggestions.map((s) => ({ ...s, from: a + s.from, to: a + s.to })),
@@ -200,12 +218,19 @@ export async function checkLatex(source) {
   }
   // LanguageTool: stronger grammar and style. Where it and Harper flag the same words, keep LanguageTool's.
   const lt = (await ltPromise.catch(() => null)) || [];
-  const ltKept = lt.filter((d) => d.to > d.from && source.slice(d.from, d.to).trim() && !touchesMasked(masked, d.from, d.to));
+  const ltKept = lt.filter((d) => d.to > d.from && source.slice(d.from, d.to).trim() && !touchesMasked(masked, d.from, d.to) && !falseCapitalization(d, text));
   const overlaps = (x, y) => x.from < y.to && y.from < x.to;
   const mine = applyStyleRules(text, masked); // your own rules win over LanguageTool's similar style advice
   const ltFinal = ltKept.filter((t) => !(t.source === 'style' && mine.some((d) => overlaps(t, d))));
   const harper = diagnostics.filter((d) => d.source === 'spelling' || !ltFinal.some((t) => overlaps(t, d)));
-  const all = [...harper, ...ltFinal.filter((d) => !d.off), ...mine];
+  const shown = [...harper, ...ltFinal.filter((d) => !d.off), ...mine];
+  // Vale's style advice comes last: skip it where another checker (or another Vale rule) already says something.
+  for (const d of (await valePromise.catch(() => null)) || []) {
+    if (d.to <= d.from || !source.slice(d.from, d.to).trim() || touchesMasked(masked, d.from, d.to)) continue;
+    if (shown.some((x) => overlaps(x, d))) continue;
+    shown.push(d);
+  }
+  const all = shown;
   all.sort((x, y) => x.from - y.from);
   return all;
 }

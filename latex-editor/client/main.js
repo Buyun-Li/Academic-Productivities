@@ -174,9 +174,8 @@ function buildWorkspace() {
     onDiagnostics: (file, list) => { app.writing.set(file, list); updateWritingStatus(); if (app.sidebarTab === 'issues') renderSidebar(); },
     addWord: async (word) => { await post('/api/dictionary', { word }); toast(`"${word}" added to your dictionary.`, 'ok'); app.editor.recheck(); },
     disableRule: async (rule) => {
-      const s = await get('/api/settings');
-      await put('/api/settings', { disabledRules: [...new Set([...(s.disabledRules || []), rule])] });
-      toast(`Turned off "${rule}". Turn it back on in Settings → Writing checker.`);
+      const r = await post('/api/checker/disable-rule', { rule });
+      toast(`Turned off "${r.label}". Turn it back on in Settings → Writing checker.`);
       app.editor.recheck();
     },
   });
@@ -770,18 +769,22 @@ function updateWritingStatus() {
 async function updateCheckerEngine() {
   const el = app.els.status?.engine;
   if (!el) return;
-  const st = await get('/api/languagetool').catch(() => null);
+  const [st, vs] = await Promise.all([get('/api/languagetool').catch(() => null), get('/api/vale').catch(() => null)]);
   if (!st) return;
-  const label = st.phase === 'running' ? 'Grammar: LanguageTool'
-    : st.phase === 'installing' ? 'Installing LanguageTool…'
-      : st.phase === 'starting' ? 'Starting LanguageTool…'
-        : st.phase === 'error' ? 'LanguageTool: problem (see Settings)'
-          : 'Grammar: basic · add LanguageTool';
+  const active = ['Harper'];
+  if (st.phase === 'running') active.push('LanguageTool');
+  if (vs?.installed && vs.enabled) active.push('Vale');
+  const label = st.phase === 'installing' ? 'Installing LanguageTool…'
+    : st.phase === 'starting' ? 'Starting LanguageTool…'
+      : st.phase === 'error' ? 'LanguageTool: problem (see Settings)'
+        : vs?.phase === 'installing' ? 'Installing Vale…'
+          : active.length === 1 ? 'Checker: basic · add LanguageTool and Vale in Settings'
+            : `Checkers: ${active.join(' + ')}`;
   el.textContent = label;
   el.title = 'Writing checker settings';
   el.style.cursor = 'pointer';
   el.onclick = () => openSettings(app, 'checker');
-  if (['installing', 'starting'].includes(st.phase)) setTimeout(updateCheckerEngine, 3000);
+  if (['installing', 'starting'].includes(st.phase) || vs?.phase === 'installing') setTimeout(updateCheckerEngine, 3000);
   if (st.phase === 'running' && el.dataset.last && el.dataset.last !== 'running') app.editor?.recheck();
   el.dataset.last = st.phase;
 }

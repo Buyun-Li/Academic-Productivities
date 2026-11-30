@@ -34,6 +34,10 @@ const DEFAULTS = {
   languageToolPicky: true,     // extra style suggestions (wordiness, redundancy, formal register)
   languageToolPort: 8081,
   languageToolUrl: '',         // advanced: use an existing LanguageTool server on this computer instead
+  valeEnabled: true,           // used once installed (Settings > Writing checker > Install Vale)
+  valePackages: ['proselint', 'write-good'],
+  valeAiTellsInDocument: false, // also flag AI-style phrasing in your own text (rewrites are always checked)
+  valeRules: {},               // per-rule on/off choices, e.g. { "write-good.Passive": true }
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: 'llama3.1:8b',
   port: 4417,

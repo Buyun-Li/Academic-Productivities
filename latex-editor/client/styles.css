@@ -224,6 +224,12 @@ label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .compare > div { border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-size: 13.5px; white-space: pre-wrap; max-height: 45vh; overflow: auto; }
 .compare h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.checks { display: flex; flex-direction: column; gap: 6px; }
+.checks .btn { align-self: flex-start; }
+.check { font-size: 13px; padding: 6px 10px; border-radius: 6px; }
+.check.good { background: var(--ok-soft); color: var(--ok); }
+.check.bad { background: var(--warn-soft); }
+mark.ai { background: var(--tag-bg); color: var(--tag-text); border-radius: 3px; padding: 0 4px; }
 .mode-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .mode-buttons .btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .progress { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }

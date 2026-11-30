@@ -4,11 +4,14 @@
 // line up with the source. Nothing leaves the computer.
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { APP_DIR, getSettings } from '../config.js';
+import { download as fetchFile, extract, explainDownloadError } from '../download.js';
+
+async function download(url, dest, label, sha256) {
+  state.progress = {};
+  await fetchFile(url, dest, { label, sha256, progress: state.progress });
+}
 
 export const LT_DIR = path.join(APP_DIR, 'languagetool');
 const LT_ZIP_URL = 'https://languagetool.org/download/LanguageTool-stable.zip';
@@ -73,41 +76,6 @@ export function isInstalled() {
   return Boolean(findServerJar() && findJava());
 }
 
-async function download(url, dest, label, expectedSha256) {
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}) for ${url}`);
-  const total = Number(res.headers.get('content-length')) || null;
-  state.progress = { label, received: 0, total };
-  const hash = crypto.createHash('sha256');
-  const counter = new TransformStream({
-    transform(chunk, controller) {
-      state.progress.received += chunk.byteLength;
-      hash.update(chunk);
-      controller.enqueue(chunk);
-    },
-  });
-  await pipeline(Readable.fromWeb(res.body.pipeThrough(counter)), fs.createWriteStream(dest));
-  if (expectedSha256 && hash.digest('hex') !== expectedSha256.toLowerCase()) {
-    fs.rmSync(dest, { force: true });
-    throw new Error(`The download of ${label} was corrupted. Please try again.`);
-  }
-}
-
-function extract(archive, destDir) {
-  fs.mkdirSync(destDir, { recursive: true });
-  const isZip = archive.endsWith('.zip');
-  const attempts = isZip
-    ? (IS_WIN || process.platform === 'darwin'
-      ? [['tar', ['-xf', archive, '-C', destDir]]] // Windows 10+ and macOS tar read .zip files
-      : [['unzip', ['-q', '-o', archive, '-d', destDir]], ['python3', ['-m', 'zipfile', '-e', archive, destDir]]])
-    : [['tar', ['-xzf', archive, '-C', destDir]]];
-  for (const [cmd, args] of attempts) {
-    const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' });
-    if (!r.error && r.status === 0) return;
-  }
-  throw new Error(`Could not unpack ${path.basename(archive)}.`);
-}
-
 function jreQuery() {
   const os = IS_WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
@@ -154,10 +122,7 @@ export function install() {
     } catch (e) {
       state.phase = 'error';
       state.progress = null;
-      const detail = e?.cause?.code || e?.cause?.message || '';
-      state.message = /fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED/i.test(`${detail} ${e.message}`)
-        ? `Could not download LanguageTool. Check the internet connection and try again.${detail ? ` (${detail})` : ''}`
-        : e.message;
+      state.message = explainDownloadError(e, 'LanguageTool');
     } finally {
       installJob = null;
     }

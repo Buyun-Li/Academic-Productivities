@@ -68,7 +68,8 @@ export function createEditor(parent, hooks) {
       if (d.source === 'spelling' && d.word) {
         actions.push({ name: 'Add to dictionary', markClass: 'secondary', apply: () => hooks.addWord(d.word) });
       }
-      if (d.source === 'grammar' && d.rule) {
+      // Any built-in check can be turned off (your own style rules are edited in Settings instead).
+      if (d.source !== 'spelling' && d.rule && !d.rule.startsWith('style:')) {
         actions.push({ name: 'Turn off this check', markClass: 'secondary', apply: () => hooks.disableRule(d.rule) });
       }
       return {

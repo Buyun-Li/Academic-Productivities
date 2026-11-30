@@ -5,7 +5,8 @@ Folio runs on your own computer and opens in your web browser. You write and com
 What it adds beyond Overleaf:
 
 - **Private writing checker.** Grammar and spelling are checked on your computer by [Harper](https://writewithharper.com) and, optionally, [LanguageTool](https://languagetool.org) (a one-click install that catches much more, e.g. "The results is", "It's performance"). It comes with a **personal dictionary** and **your own style rules** (e.g. "utilize → use"). Nothing is uploaded.
-- **Rewrite suggestions** (optional). Select text and press <kbd>Alt</kbd>+<kbd>R</kbd>: a language model running on your computer ([Ollama](https://ollama.com)) suggests a clearer, shorter, or more formal version and shows exactly what changed.
+- **Style advice** (optional, one click): [Vale](https://vale.sh) with the proselint and write-good rule sets flags clichés, wordiness, redundancy and misused words, and can flag AI-style phrasing.
+- **Rewrite suggestions** (optional). Select text and press <kbd>Alt</kbd>+<kbd>R</kbd>: a language model running on your computer ([Ollama](https://ollama.com)) polishes, shortens or clarifies the passage, with the paper's title, abstract and surrounding text as context. Every suggestion is checked for changed citations, references or math and for AI-style phrasing before you accept it.
 - **Reviewer comments linked to the manuscript.** Paste a referee report; Folio numbers each comment (R1.1, R1.2, …) in a response letter. Tag the places you changed in the manuscript, and jump between comment and change with <kbd>Ctrl</kbd>+click. A panel shows which comments are answered and which still need work.
 - The basics: syntax highlighting, autocomplete for `\ref` / `\cite` / environments, PDF preview with click-to-source (SyncTeX), error list, history and word-level diffs of every sync, Vim keys (optional).
 
@@ -70,11 +71,31 @@ Tags are LaTeX comments, so they never appear in the PDF and do not bother coaut
 - *Turn off this check* on any underline silences that warning everywhere. Turned-off checks are listed in Settings, where you can turn them back on.
 - LanguageTool uses about 1 GB of memory while Folio runs.
 
+## Optional: style advice with Vale
+
+**Settings → Writing checker → Install Vale** (about 15 MB from Vale's official GitHub releases, checksum-verified). Folio ships three open-source rule packages (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)):
+
+- **proselint**: usage advice collected from style guides (clichés, redundancy, misused words, "et. al" → "et al.").
+- **write-good**: wordiness, needless "There is/are", sentence-opening "So".
+- **ai-tells**: phrasing typical of AI-generated text. It always checks rewrite suggestions; tick *Also flag AI-style phrasing in my text* to check your own writing too.
+
+Rules that misfire in papers start turned off: passive voice, adverbs, "weasel words" (it flags "many"), Latin phrases ("a priori"), curly quotes and similar. Turn any rule on or off under *Choose individual Vale rules*, or use *Turn off this check* on an underline. Vale's advice is shown only where no other checker already says something.
+
+You can add other Vale packages (for example from the [Vale package hub](https://vale.sh/hub/)) by unzipping them into `%APPDATA%\Folio\vale\styles`.
+
 ## Optional: rewrite suggestions with a local AI model
 
 1. Install Ollama from <https://ollama.com/download>.
 2. In PowerShell: `ollama pull llama3.1:8b` (a one-time download of about 5 GB).
-3. That's it: select text in Folio and press <kbd>Alt</kbd>+<kbd>R</kbd>. With 16 GB+ of memory, `qwen2.5:14b` or `gemma3:12b` write better; change the model in **Settings → Rewrite**.
+3. Select text in Folio and press <kbd>Alt</kbd>+<kbd>R</kbd> (or click **Rewrite**), then pick: *Polish*, *Fix grammar only*, *More concise*, *Clearer*, *Less AI-sounding*, *More formal* or *Reviewer reply*. You can add your own instruction.
+
+How the suggestions are made and checked:
+
+- **Context.** The model also sees the paper's title, abstract, the current section heading and the paragraphs around your selection, so it keeps your terminology and notation. Only the selection is rewritten.
+- **Rules.** It must keep every LaTeX command, citation, reference, label and all math exactly; must not add or remove facts or citations, or make claims stronger or weaker; must use your English variety; and must avoid typical AI vocabulary ("delve", "leverage", "crucial"…) and em dashes.
+- **Checks.** Each suggestion is compared with your text: Folio flags any citation, reference, label, equation or `%@` tag that was dropped, changed or invented, and any AI-style phrase the model *added* (phrases already in your text are not counted). **Try again, fixing these** sends the problems back to the model. **Try another version** asks for a different wording.
+
+Model choice: `llama3.1:8b` or `qwen2.5:7b` run on most laptops; with 16 GB+ of memory, `qwen2.5:14b` or `gemma3:12b` write noticeably better (change it in **Settings → Rewrite**). Researchers at NUS have released [XtraGPT](https://github.com/nuojohnchen/XtraGPT), models trained specifically on paper revisions; they can probably be imported into Ollama, but this has not been tested with Folio.
 
 ## Your settings and files
 
@@ -98,7 +119,8 @@ Tags are LaTeX comments, so they never appear in the PDF and do not bother coaut
 ```bash
 npm install
 npm test        # unit + integration tests (checker, LaTeX masking, log parsing, reviews, Git sync;
-                # LanguageTool tests run when a LanguageTool server is on 127.0.0.1:8081)
+                # LanguageTool tests run when a LanguageTool server is on 127.0.0.1:8081,
+                # Vale tests when FOLIO_TEST_VALE_BIN points to a vale program)
 npm start       # builds client/ into public/ and serves http://localhost:4417
 ```
 

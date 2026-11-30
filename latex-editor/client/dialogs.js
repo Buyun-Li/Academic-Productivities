@@ -117,6 +117,58 @@ export async function openSettings(app, startTab = 'general') {
     }
     renderLT();
 
+    // Vale: install / packages / rules
+    const valeBox = h('div.card.small.stack');
+    const valeRules = { ...(settings.valeRules || {}) };
+    const valePkgs = new Set(settings.valePackages || []);
+    const valeRuleList = h('div.rule-list', { style: { maxHeight: '260px' } }, h('span.muted.small', 'Loading…'));
+    const valeFilter = h('input', { type: 'text', placeholder: 'Filter rules, e.g. passive, cliché, hedge', oninput: () => drawValeRules() });
+    let allValeRules = null;
+    function drawValeRules() {
+      if (!allValeRules) return;
+      const q = valeFilter.value.trim().toLowerCase();
+      const groups = { proselint: 'proselint (usage advice)', 'write-good': 'write-good (wordiness)', 'ai-tells': 'ai-tells (AI-style phrasing)' };
+      valeRuleList.replaceChildren(...Object.entries(groups).flatMap(([pkg, title]) => {
+        const rules = allValeRules.filter((r) => r.package === pkg && (!q || `${r.name} ${r.message}`.toLowerCase().includes(q)));
+        if (!rules.length) return [];
+        return [h('div.section-title', title), ...rules.map((r) => h('label.check', { title: r.message },
+          h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { r.enabled = e.target.checked; valeRules[r.name] = e.target.checked; set('valeRules', valeRules); } }),
+          h('span', r.name.split('.')[1].replace(/([a-z])([A-Z])/g, '$1 $2'), h('span.muted', ` — ${r.message.slice(0, 80)}`))))];
+      }));
+    }
+    async function renderVale() {
+      if (!document.body.contains(valeBox) && valeBox.dataset.drawn) return;
+      valeBox.dataset.drawn = '1';
+      let st;
+      try { st = await get('/api/vale'); } catch { return; }
+      const rows = [h('b', 'Vale (style rules: clichés, wordiness, redundancy, AI-style phrasing)')];
+      if (st.phase === 'installing') {
+        const pct = st.progress?.total ? Math.round((st.progress.received / st.progress.total) * 100) : null;
+        rows.push(h('div.row', h('span.spinner'), st.message || 'Installing…'), h('div.progress', h('div', { style: { width: `${pct ?? 5}%` } })));
+      } else if (st.installed) {
+        rows.push(status(true, `Vale ${st.version || ''} is ready, with the proselint, write-good and ai-tells rule packages.`, ''));
+      } else {
+        rows.push(
+          h('span', 'Adds hundreds of style checks from well-known style guides: clichés ("at the end of the day"), redundancy, misused words, "et. al" → "et al.", and phrasing typical of AI-generated text. It also checks rewrite suggestions for AI-sounding words.'),
+          h('span.muted', 'One small download (about 15 MB) from Vale\'s official GitHub page. Runs on this computer only.'),
+          h('button.btn.primary.sm', { style: { alignSelf: 'flex-start' }, onclick: async () => { await post('/api/vale/install'); renderVale(); } }, 'Install Vale'));
+      }
+      if (st.phase === 'error') rows.push(h('div.note.error', st.message));
+      valeBox.replaceChildren(...rows);
+      if (st.phase === 'installing') setTimeout(renderVale, 1000);
+    }
+    renderVale();
+    get('/api/vale/rules').then((r) => { allValeRules = r; drawValeRules(); }).catch(() => {});
+    const valeOptions = h('div.stack',
+      h('div.grid2',
+        h('label.check', h('input', { type: 'checkbox', checked: settings.valeEnabled, onchange: (e) => set('valeEnabled', e.target.checked) }), 'Use Vale when installed'),
+        h('label.check', { title: 'Rewrite suggestions are always checked for AI-style phrasing. This also checks your own text.' },
+          h('input', { type: 'checkbox', checked: settings.valeAiTellsInDocument, onchange: (e) => set('valeAiTellsInDocument', e.target.checked) }), 'Also flag AI-style phrasing in my text')),
+      h('div.row', { style: { gap: '16px' } }, h('span.small', 'Rule packages:'),
+        ...['proselint', 'write-good'].map((pkg) => h('label.check', h('input', { type: 'checkbox', checked: valePkgs.has(pkg), onchange: (e) => { if (e.target.checked) valePkgs.add(pkg); else valePkgs.delete(pkg); set('valePackages', [...valePkgs]); } }), pkg))),
+      h('details', h('summary.small', { style: { cursor: 'pointer' } }, 'Choose individual Vale rules (passive voice, adverbs and a few others start turned off)'),
+        h('div.stack', { style: { marginTop: '8px' } }, valeFilter, valeRuleList)));
+
     sections.checker = h('div.stack',
       h('div.note', 'Everything is checked on this computer; nothing is sent anywhere. Spelling and basic grammar come from Harper; LanguageTool (below) adds stronger grammar and style checks. Red = spelling, blue = grammar, purple dotted = style.'),
       ltBox,
@@ -125,6 +177,8 @@ export async function openSettings(app, startTab = 'general') {
         h('label.check', { title: 'Adds suggestions about wordiness, redundancy and tone. Turn off if it is too chatty.' },
           h('input', { type: 'checkbox', checked: settings.languageToolPicky, onchange: (e) => set('languageToolPicky', e.target.checked) }), 'Extra style suggestions (picky mode)')),
       ltOffList,
+      valeBox,
+      valeOptions,
       h('div.grid2',
         h('label.check', h('input', { type: 'checkbox', checked: settings.checkerEnabled, onchange: (e) => set('checkerEnabled', e.target.checked) }), 'Check my writing as I type'),
         h('label.field', 'English variety',
@@ -150,7 +204,7 @@ export async function openSettings(app, startTab = 'general') {
             h('li', 'Ollama then runs in the background whenever your PC is on.')))),
       h('div.grid2',
         h('label.field', 'Model', h('input', { type: 'text', value: settings.ollamaModel, onchange: (e) => set('ollamaModel', e.target.value.trim()) }),
-          h('span.hint', 'llama3.1:8b works on most laptops; qwen2.5:14b or gemma3:12b write better if you have 16 GB+ of memory.')),
+          h('span.hint', 'llama3.1:8b or qwen2.5:7b run on most laptops; qwen2.5:14b or gemma3:12b write noticeably better with 16 GB+ of memory.')),
         h('label.field', 'Ollama address', h('input', { type: 'text', value: settings.ollamaUrl, onchange: (e) => set('ollamaUrl', e.target.value.trim()) }))));
 
     const save = async () => {
@@ -280,40 +334,91 @@ function suggestReviewer(reviews) {
 export async function openRewrite(app) {
   const sel = app.editor.selection();
   if (!sel.text.trim()) { toast('Select the text you want to rewrite first.'); return; }
-  const modes = await get('/api/rewrite/modes').catch(() => ({}));
-  const names = { grammar: 'Fix grammar', concise: 'More concise', clear: 'Clearer', formal: 'More formal', response: 'Reviewer reply' };
-  const file = app.editor.file;
+  const labels = await get('/api/rewrite/modes').catch(() => ({}));
+  const key = app.editor.file;
+  const project = key && key.includes('::') ? key.split('::')[0] : app.project;
+  const docText = app.editor.text(key) || '';
+  const CONTEXT_NAMES = { title: 'title', abstract: 'abstract', section: 'section heading', before: 'text before', after: 'text after' };
+
   await dialog('Rewrite selection', (close) => {
     const status = h('div');
-    const custom = h('input', { type: 'text', placeholder: 'Or describe your own: e.g. "shorten to two sentences"', onkeydown: (e) => { if (e.key === 'Enter') run('custom'); } });
-    let suggestion = '';
+    const custom = h('input', { type: 'text', placeholder: 'Optional extra instruction, e.g. "two sentences at most" (press Enter to use it alone)', onkeydown: (e) => { if (e.key === 'Enter') run('custom'); } });
+    let last = null; // { mode, result }
     const accept = h('button.btn.primary', { disabled: true }, 'Replace selection');
-    const buttons = Object.keys(modes).map((m) => h('button.btn.sm', { 'data-mode': m, onclick: () => run(m) }, names[m] || m));
-    async function run(mode) {
+    const another = h('button.btn', { disabled: true, title: 'Ask for a different wording of the same kind', onclick: () => run(last.mode, { another: true }) }, 'Try another version');
+    const copy = h('button.btn', { disabled: true, onclick: () => { navigator.clipboard?.writeText(last.result.suggestion); toast('Copied.'); } }, 'Copy');
+    const buttons = Object.entries(labels).map(([m, label]) => h('button.btn.sm', { 'data-mode': m, onclick: () => run(m) }, label));
+
+    let timer;
+    async function run(mode, extra = {}) {
+      if (mode === 'custom' && !custom.value.trim()) { custom.focus(); return; }
       buttons.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-      status.replaceChildren(h('div.row.muted', h('span.spinner'), 'Rewriting on this computer… (the first run loads the model and can take a minute)'));
-      accept.disabled = true;
+      const started = Date.now();
+      const tick = h('span', '0 s');
+      clearInterval(timer);
+      timer = setInterval(() => { tick.textContent = `${Math.round((Date.now() - started) / 1000)} s`; }, 1000);
+      status.replaceChildren(h('div.row.muted', h('span.spinner'), 'Rewriting on this computer… ', tick,
+        h('span.small', ' (the first run loads the model and can take a minute)')));
+      [accept, another, copy].forEach((b) => { b.disabled = true; });
       try {
-        const r = await post('/api/rewrite', { text: sel.text, mode, instruction: custom.value });
-        suggestion = r.suggestion;
-        status.replaceChildren(h('div.compare',
-          h('div', h('h3', 'Original'), sel.text),
-          h('div.wdiff', h('h3', `Suggestion · ${r.model}`), renderDiff(wordDiff(sel.text, suggestion)))));
-        accept.disabled = false;
+        const result = await post('/api/rewrite', {
+          text: sel.text, mode, instruction: custom.value, docText, from: sel.from, to: sel.to, project, ...extra,
+        });
+        last = { mode, result };
+        showResult(result);
+        [accept, another, copy].forEach((b) => { b.disabled = false; });
       } catch (e) {
         status.replaceChildren(h('div.note.warn', e.message));
+      } finally {
+        clearInterval(timer);
       }
     }
+
+    function showResult(r) {
+      // Suggestion with word-level changes, and AI-style phrases marked.
+      const checks = [];
+      if (r.latexIssues.length) {
+        checks.push(h('div.check.bad', h('b', '⚠ LaTeX changed. '), r.latexIssues.join(' · ')));
+      } else {
+        checks.push(h('div.check.good', '✓ Citations, references, labels and math unchanged.'));
+      }
+      if (r.aiPhrases.length) {
+        const unique = [...new Set(r.aiPhrases.map((p) => p.match.trim()))];
+        checks.push(h('div.check.bad', h('b', '⚠ AI-style phrasing added: '),
+          unique.map((w) => h('mark.ai', { title: r.aiPhrases.find((p) => p.match.trim() === w).message }, w)).flatMap((x, i) => (i ? [' ', x] : [x]))));
+      } else {
+        checks.push(h('div.check.good', '✓ No AI-style phrasing added.'));
+      }
+      const fixable = r.latexIssues.length || r.aiPhrases.length;
+      status.replaceChildren(
+        h('div.compare',
+          h('div', h('h3', 'Your text'), sel.text),
+          h('div.wdiff', h('h3', `Suggestion · ${r.model}`), renderDiff(wordDiff(sel.text, r.suggestion)))),
+        h('div.checks', ...checks,
+          fixable ? h('button.btn.sm', {
+            onclick: () => run(last.mode, { avoid: [...new Set(r.aiPhrases.map((p) => p.match.trim()))].slice(0, 20), keep: r.keep }),
+          }, 'Try again, fixing these') : null),
+        h('div.small.muted', r.context.length
+          ? `The model also saw the paper's ${r.context.map((c) => CONTEXT_NAMES[c] || c).join(', ')} (only your selection is rewritten).`
+          : 'No surrounding context was found; only the selection was sent to the model.'));
+    }
+
     accept.onclick = () => {
-      if (app.editor.file !== file || !app.editor.replace(sel.from, sel.to, suggestion, sel.text)) {
-        navigator.clipboard?.writeText(suggestion);
+      const text = last.result.suggestion;
+      if (app.editor.file !== key || !app.editor.replace(sel.from, sel.to, text, sel.text)) {
+        navigator.clipboard?.writeText(text);
         toast('The text changed meanwhile, so the suggestion was copied to the clipboard instead.');
       }
+      clearInterval(timer);
       close(true);
     };
     return {
-      body: [h('div.mode-buttons', buttons), custom, status],
-      footer: [h('button.btn', { onclick: () => { navigator.clipboard?.writeText(suggestion); toast('Copied.'); } }, 'Copy'), h('button.btn', { onclick: () => close() }, 'Cancel'), accept],
+      body: [
+        h('div.mode-buttons', buttons),
+        custom,
+        status.childNodes.length ? status : (status.append(h('p.small.muted', { style: { margin: 0 } }, 'Pick a kind of rewrite. Suggestions are checked for changed LaTeX and for AI-style phrasing before you accept them.')), status),
+      ],
+      footer: [copy, another, h('button.btn', { onclick: () => { clearInterval(timer); close(); } }, 'Cancel'), accept],
     };
   }, { wide: true });
 }
