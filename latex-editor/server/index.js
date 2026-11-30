@@ -15,6 +15,7 @@ import {
 import { compile, pdfPath, forwardSearch, inverseSearch, run } from './compile.js';
 import * as git from './git.js';
 import { checkLatex, warmUp, addWords, reloadDictionary, listRules } from './checker/index.js';
+import * as languageTool from './checker/languagetool.js';
 import { reviewMap, splitComments, responseSkeleton, addToResponseFile } from './reviews.js';
 import { rewrite, rewriteStatus, MODES } from './rewrite.js';
 
@@ -60,6 +61,7 @@ app.put('/api/settings', wrap((req) => {
   const patch = { ...req.body };
   if (patch.overleafToken === undefined || patch.overleafToken === null) delete patch.overleafToken;
   updateSettings(patch);
+  if (Object.keys(patch).some((k) => k.startsWith('languageTool'))) languageTool.applySettings();
   return publicSettings();
 }));
 
@@ -201,6 +203,8 @@ app.put('/api/style-rules', wrap((req) => {
   return { ok: true };
 }));
 app.get('/api/grammar-rules', wrap(() => listRules()));
+app.get('/api/languagetool', wrap(() => languageTool.status()));
+app.post('/api/languagetool/install', wrap(() => { languageTool.install(); return languageTool.status(); }));
 
 // ---- Reviewer responses ----
 app.get('/api/projects/:p/reviews', wrap((req) => reviewMap(req.params.p)));
@@ -234,6 +238,9 @@ app.listen(PORT, '127.0.0.1', () => {
   console.log(`  Projects folder: ${getSettings().workspaceDir}`);
   console.log('  Keep this window open while you work. Close it (or press Ctrl+C) to stop Folio.\n');
   warmUp();
+  languageTool.applySettings().then(() => {
+    if (languageTool.isRunning()) console.log('  LanguageTool grammar checker is running.\n');
+  });
   if (!process.env.FOLIO_NO_BROWSER) {
     const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
       : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];

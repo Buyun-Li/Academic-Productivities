@@ -4,7 +4,7 @@ Folio runs on your own computer and opens in your web browser. You write and com
 
 What it adds beyond Overleaf:
 
-- **Private writing checker.** Grammar and spelling are checked on your computer (by [Harper](https://writewithharper.com), open source), with a **personal dictionary** and **your own style rules** (e.g. "utilize → use"). Nothing is uploaded.
+- **Private writing checker.** Grammar and spelling are checked on your computer by [Harper](https://writewithharper.com) and, optionally, [LanguageTool](https://languagetool.org) (a one-click install that catches much more, e.g. "The results is", "It's performance"). It comes with a **personal dictionary** and **your own style rules** (e.g. "utilize → use"). Nothing is uploaded.
 - **Rewrite suggestions** (optional). Select text and press <kbd>Alt</kbd>+<kbd>R</kbd>: a language model running on your computer ([Ollama](https://ollama.com)) suggests a clearer, shorter, or more formal version and shows exactly what changed.
 - **Reviewer comments linked to the manuscript.** Paste a referee report; Folio numbers each comment (R1.1, R1.2, …) in a response letter. Tag the places you changed in the manuscript, and jump between comment and change with <kbd>Ctrl</kbd>+click. A panel shows which comments are answered and which still need work.
 - The basics: syntax highlighting, autocomplete for `\ref` / `\cite` / environments, PDF preview with click-to-source (SyncTeX), error list, history and word-level diffs of every sync, Vim keys (optional).
@@ -61,6 +61,15 @@ Folio downloads the project into `Documents\FolioProjects\<name>`.
 
 Tags are LaTeX comments, so they never appear in the PDF and do not bother coauthors on Overleaf. If your response letter lives in a separate Overleaf project, download both projects into Folio and pick the letter from the *Response letter* list in the Reviews tab (it lists `.tex` files from all your projects).
 
+## Optional: stronger grammar checking with LanguageTool
+
+**Settings → Writing checker → Install LanguageTool.** Folio downloads LanguageTool (about 250 MB) and, if your PC has no Java 17+, a private copy of Java (about 50 MB) into `%APPDATA%\Folio\languagetool`. Nothing else on your PC changes. From then on it starts with Folio, and the status bar shows *Grammar: LanguageTool*.
+
+- Harper still handles spelling (it knows your dictionary); LanguageTool adds grammar and style. Where both flag the same words, you see LanguageTool's explanation.
+- *Extra style suggestions (picky mode)* adds advice on wordiness and tone; turn it off in Settings if it is too chatty.
+- *Turn off this check* on any underline silences that warning everywhere. Turned-off checks are listed in Settings, where you can turn them back on.
+- LanguageTool uses about 1 GB of memory while Folio runs.
+
 ## Optional: rewrite suggestions with a local AI model
 
 1. Install Ollama from <https://ollama.com/download>.
@@ -79,6 +88,7 @@ Tags are LaTeX comments, so they never appear in the PDF and do not bother coaut
 ## Troubleshooting
 
 - **"Could not run pdflatex"**: set **Settings → General → TeX programs folder** to MiKTeX's `bin\x64` folder, usually `C:\Users\<you>\AppData\Local\Programs\MiKTeX\miktex\bin\x64` (or `C:\Program Files\MiKTeX\miktex\bin\x64`).
+- **LanguageTool won't install**: check the internet connection and press *Try again*. If your university network needs a proxy, Folio uses the Windows `HTTPS_PROXY` setting. To start over, delete `%APPDATA%\Folio\languagetool`.
 - **"Overleaf refused the login"**: generate a new token on Overleaf and paste it in **Settings → Overleaf**.
 - **A package is missing**: see step 4 of *Install*, or install it in MiKTeX Console → Packages.
 - **Port 4417 is busy**: Folio is probably already running; open <http://localhost:4417>.
@@ -87,7 +97,8 @@ Tags are LaTeX comments, so they never appear in the PDF and do not bother coaut
 
 ```bash
 npm install
-npm test        # unit + integration tests (checker, LaTeX masking, log parsing, reviews, Git sync)
+npm test        # unit + integration tests (checker, LaTeX masking, log parsing, reviews, Git sync;
+                # LanguageTool tests run when a LanguageTool server is on 127.0.0.1:8081)
 npm start       # builds client/ into public/ and serves http://localhost:4417
 ```
 

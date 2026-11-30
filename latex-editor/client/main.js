@@ -46,7 +46,7 @@ const app = {
     this.settings = await get('/api/settings');
     this.editor?.setSettings({ vimMode: this.settings.vimMode, fontSize: this.settings.fontSize });
     this.editor?.recheck();
-    if (!this.project) renderHome();
+    if (!this.project) renderHome(); else updateCheckerEngine();
   },
   async setMainFile(file) {
     await put(`/api/projects/${enc(this.project)}/meta`, { mainFile: file });
@@ -142,7 +142,7 @@ function buildWorkspace() {
   els.imageView = h('div.image-view.hidden');
   els.pdfPane = h('div.pdf-pane');
   els.status = {
-    save: h('span'), compile: h('span'), writing: h('span'), cursor: h('span'),
+    save: h('span'), compile: h('span'), writing: h('span'), engine: h('span.muted'), cursor: h('span'),
   };
   const sidebar = h('div.sidebar', els.tabs, els.sidebarBody);
   const editorPane = h('div.editor-pane', els.fileTabs, els.editorHost, els.editorEmpty, els.imageView);
@@ -157,7 +157,7 @@ function buildWorkspace() {
       h('button.btn.ghost.icon', { title: 'Keyboard shortcuts', onclick: showShortcuts }, '?'),
       h('button.btn.ghost.icon', { title: 'Settings', onclick: () => openSettings(app) }, '⚙')),
     h('div.main', sidebar, resizer(sidebar, 'left'), editorPane, resizer(els.pdfPane, 'right'), els.pdfPane),
-    h('div.statusbar', els.status.save, els.status.compile, els.status.writing, h('span.grow'), els.status.cursor)));
+    h('div.statusbar', els.status.save, els.status.compile, els.status.writing, els.status.engine, h('span.grow'), els.status.cursor)));
 
   const sw = loadPref('sidebarWidth'); if (sw) sidebar.style.width = `${sw}px`;
   const pw = loadPref('pdfWidth'); if (pw) els.pdfPane.style.width = `${pw}px`;
@@ -188,6 +188,7 @@ function buildWorkspace() {
   renderTabs();
   renderSidebar();
   updateEditorVisibility();
+  updateCheckerEngine();
 }
 
 function leaveProject() {
@@ -763,6 +764,26 @@ function updateWritingStatus() {
     h('span.info', { title: 'Your style rules' }, `${st} style`));
   el.style.cursor = 'pointer';
   el.onclick = () => { app.sidebarTab = 'issues'; renderSidebar(); };
+}
+
+/** Status bar note: which grammar checker is active (click to open its settings). */
+async function updateCheckerEngine() {
+  const el = app.els.status?.engine;
+  if (!el) return;
+  const st = await get('/api/languagetool').catch(() => null);
+  if (!st) return;
+  const label = st.phase === 'running' ? 'Grammar: LanguageTool'
+    : st.phase === 'installing' ? 'Installing LanguageTool…'
+      : st.phase === 'starting' ? 'Starting LanguageTool…'
+        : st.phase === 'error' ? 'LanguageTool: problem (see Settings)'
+          : 'Grammar: basic · add LanguageTool';
+  el.textContent = label;
+  el.title = 'Writing checker settings';
+  el.style.cursor = 'pointer';
+  el.onclick = () => openSettings(app, 'checker');
+  if (['installing', 'starting'].includes(st.phase)) setTimeout(updateCheckerEngine, 3000);
+  if (st.phase === 'running' && el.dataset.last && el.dataset.last !== 'running') app.editor?.recheck();
+  el.dataset.last = st.phase;
 }
 
 function updateCursor() {

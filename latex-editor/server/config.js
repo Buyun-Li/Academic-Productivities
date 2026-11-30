@@ -29,7 +29,11 @@ const DEFAULTS = {
   vimMode: false,
   fontSize: 14,
   checkerEnabled: true,
-  disabledRules: [],           // grammar rule names turned off by the user
+  disabledRules: [],           // grammar rule names turned off by the user (LanguageTool ones start with "LT:")
+  languageToolEnabled: true,   // used once installed (Settings > Writing checker > Install LanguageTool)
+  languageToolPicky: true,     // extra style suggestions (wordiness, redundancy, formal register)
+  languageToolPort: 8081,
+  languageToolUrl: '',         // advanced: use an existing LanguageTool server on this computer instead
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: 'llama3.1:8b',
   port: 4417,

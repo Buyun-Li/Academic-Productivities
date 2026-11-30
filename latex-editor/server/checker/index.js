@@ -3,6 +3,7 @@
 import { LocalLinter, Dialect } from 'harper.js';
 import { binaryInlined } from 'harper.js/binaryInlined';
 import { maskLatex, touchesMasked } from './latex-text.js';
+import * as languageTool from './languagetool.js';
 import fs from 'node:fs';
 import { getSettings, readDictionary, readRulesText } from '../config.js';
 
@@ -97,6 +98,7 @@ async function lintParagraph(l, para) {
       results.push({
         from, to, rule, kind,
         source: kind === 'Spelling' ? 'spelling' : 'grammar',
+        engine: 'Harper',
         severity: SEVERITY[kind] || 'warning',
         message: lint.message(),
         suggestions: lint.suggestions().filter((sg) => !BLOCKED_SUGGESTIONS.test(sg.get_replacement_text())).slice(0, 6).map((sg) => {
@@ -150,7 +152,7 @@ function applyStyleRules(text, masked) {
       const suggestions = typeof rule.replacement === 'string'
         ? [{ label: rule.replacement === '' ? 'Remove' : rule.replacement, from, to, insert: matchCase(text.slice(from, to), rule.replacement) }]
         : [];
-      out.push({ from, to, rule: `style: ${rule.pattern}`, kind: 'Style', source: 'style', severity: 'info', message: rule.message, suggestions });
+      out.push({ from, to, rule: `style: ${rule.pattern}`, kind: 'Style', source: 'style', engine: 'your style rules', severity: 'info', message: rule.message, suggestions });
     }
   }
   return out;
@@ -178,9 +180,11 @@ export async function checkLatex(source) {
   while ((m = paraRe.exec(text))) { spans.push([start, m.index]); start = m.index + m[0].length; }
   spans.push([start, text.length]);
 
-  for (const [a, b] of spans) {
+  const prose = spans.filter(([a, b]) => /[A-Za-z]{2}/.test(text.slice(a, b)));
+  const ltPromise = languageTool.checkParagraphs(source, masked, prose); // runs alongside Harper
+
+  for (const [a, b] of prose) {
     const para = text.slice(a, b);
-    if (!/[A-Za-z]{2}/.test(para)) continue;
     for (const d of await lintParagraph(l, para)) {
       const from = a + d.from;
       const to = a + d.to;
@@ -194,7 +198,14 @@ export async function checkLatex(source) {
       });
     }
   }
-  diagnostics.push(...applyStyleRules(text, masked));
-  diagnostics.sort((x, y) => x.from - y.from);
-  return diagnostics;
+  // LanguageTool: stronger grammar and style. Where it and Harper flag the same words, keep LanguageTool's.
+  const lt = (await ltPromise.catch(() => null)) || [];
+  const ltKept = lt.filter((d) => d.to > d.from && source.slice(d.from, d.to).trim() && !touchesMasked(masked, d.from, d.to));
+  const overlaps = (x, y) => x.from < y.to && y.from < x.to;
+  const mine = applyStyleRules(text, masked); // your own rules win over LanguageTool's similar style advice
+  const ltFinal = ltKept.filter((t) => !(t.source === 'style' && mine.some((d) => overlaps(t, d))));
+  const harper = diagnostics.filter((d) => d.source === 'spelling' || !ltFinal.some((t) => overlaps(t, d)));
+  const all = [...harper, ...ltFinal.filter((d) => !d.off), ...mine];
+  all.sort((x, y) => x.from - y.from);
+  return all;
 }

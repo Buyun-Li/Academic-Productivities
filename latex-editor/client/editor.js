@@ -73,7 +73,7 @@ export function createEditor(parent, hooks) {
       }
       return {
         from: d.from, to: d.to, severity: d.severity, message: d.message,
-        source: d.source === 'style' ? 'your style rules' : d.source, actions,
+        source: d.engine || (d.source === 'style' ? 'your style rules' : d.source), actions,
       };
     });
     hooks.onDiagnostics?.(file, results);

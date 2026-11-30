@@ -13,6 +13,9 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem Use the system proxy settings (if any) for downloads such as LanguageTool.
+set NODE_USE_ENV_PROXY=1
+
 node scripts\ensure-deps.js
 if errorlevel 1 ( pause & exit /b 1 )
 

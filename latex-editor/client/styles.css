@@ -226,6 +226,8 @@ label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .compare h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .mode-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .mode-buttons .btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.progress { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); transition: width .4s; }
 .rule-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; }
 .rule-list label { font-size: 13px; padding: 2px 0; }
 

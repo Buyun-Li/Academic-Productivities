@@ -8,6 +8,7 @@ export async function openSettings(app, startTab = 'general') {
   ]);
   let grammarRules = null;
   const changes = {};
+  const disabled = new Set(settings.disabledRules || []); // Harper rule names and "LT:" LanguageTool rule ids
   const set = (k, v) => { changes[k] = v; };
 
   return dialog('Settings', (close) => {
@@ -77,12 +78,53 @@ export async function openSettings(app, startTab = 'general') {
       ruleList.textContent = '';
       for (const r of grammarRules) {
         ruleList.append(h('label.check', { title: r.description.replace(/<[^>]+>/g, '') },
-          h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { r.enabled = e.target.checked; set('disabledRules', grammarRules.filter((x) => !x.enabled).map((x) => x.name)); } }),
+          h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { if (e.target.checked) disabled.delete(r.name); else disabled.add(r.name); set('disabledRules', [...disabled]); } }),
           r.name.replace(/([a-z])([A-Z])/g, '$1 $2')));
       }
     }
+    // LanguageTool: install / status / options
+    const ltBox = h('div.card.small.stack');
+    const ltOff = [...disabled].filter((r) => r.startsWith('LT:'));
+    const ltOffList = ltOff.length ? h('div.field', h('b.small', 'LanguageTool checks you turned off'), h('div.rule-list', ltOff.map((r) => h('label.check',
+      h('input', { type: 'checkbox', checked: false, onchange: (e) => { if (e.target.checked) disabled.delete(r); else disabled.add(r); set('disabledRules', [...disabled]); } }),
+      r.slice(3).replace(/_/g, ' ').toLowerCase())))) : null;
+    async function renderLT() {
+      if (!document.body.contains(ltBox) && ltBox.dataset.drawn) return; // dialog closed
+      ltBox.dataset.drawn = '1';
+      let st;
+      try { st = await get('/api/languagetool'); } catch { return; }
+      const pct = st.progress?.total ? Math.round((st.progress.received / st.progress.total) * 100) : null;
+      const rows = [h('b', 'LanguageTool (stronger grammar and style)')];
+      if (st.phase === 'installing') {
+        rows.push(h('div.row', h('span.spinner'), st.message || 'Installing…'),
+          h('div.progress', h('div', { style: { width: `${pct ?? 5}%` } })),
+          st.progress ? h('span.muted', `${(st.progress.received / 1e6).toFixed(0)} of ${st.progress.total ? (st.progress.total / 1e6).toFixed(0) : '?'} MB. You can keep working; Folio finishes this in the background.`) : null);
+      } else if (st.phase === 'starting') {
+        rows.push(h('div.row', h('span.spinner'), 'Starting LanguageTool (a few seconds)…'));
+      } else if (st.phase === 'running') {
+        rows.push(status(true, `LanguageTool ${st.version || ''} is running on this computer.`, ''));
+      } else if (st.installed && !st.enabled) {
+        rows.push(h('span.muted', 'Installed, but turned off.'));
+      } else if (!st.installed) {
+        rows.push(
+          h('span', 'Catches many errors the basic checker misses, such as "The results is", "It\'s performance" or "This are". It runs on this computer like everything else: nothing is sent anywhere.'),
+          h('span.muted', 'One-time download of about 300 MB (LanguageTool, plus Java if your computer does not have it). Installed into Folio\'s own folder; nothing else on your PC changes.'),
+          h('button.btn.primary.sm', { style: { alignSelf: 'flex-start' }, onclick: async () => { await post('/api/languagetool/install'); renderLT(); } }, 'Install LanguageTool'));
+      }
+      if (st.phase === 'error') rows.push(h('div.note.error', st.message), st.installed ? null : h('button.btn.sm', { style: { alignSelf: 'flex-start' }, onclick: async () => { await post('/api/languagetool/install'); renderLT(); } }, 'Try again'));
+      ltBox.replaceChildren(...rows.filter(Boolean));
+      if (['installing', 'starting'].includes(st.phase)) setTimeout(renderLT, 1000);
+    }
+    renderLT();
+
     sections.checker = h('div.stack',
-      h('div.note', 'Grammar and spelling are checked on this computer by Harper, an open-source checker. Nothing is sent anywhere. Red = spelling, blue = grammar, purple dotted = your style rules.'),
+      h('div.note', 'Everything is checked on this computer; nothing is sent anywhere. Spelling and basic grammar come from Harper; LanguageTool (below) adds stronger grammar and style checks. Red = spelling, blue = grammar, purple dotted = style.'),
+      ltBox,
+      h('div.grid2',
+        h('label.check', h('input', { type: 'checkbox', checked: settings.languageToolEnabled, onchange: (e) => set('languageToolEnabled', e.target.checked) }), 'Use LanguageTool when installed'),
+        h('label.check', { title: 'Adds suggestions about wordiness, redundancy and tone. Turn off if it is too chatty.' },
+          h('input', { type: 'checkbox', checked: settings.languageToolPicky, onchange: (e) => set('languageToolPicky', e.target.checked) }), 'Extra style suggestions (picky mode)')),
+      ltOffList,
       h('div.grid2',
         h('label.check', h('input', { type: 'checkbox', checked: settings.checkerEnabled, onchange: (e) => set('checkerEnabled', e.target.checked) }), 'Check my writing as I type'),
         h('label.field', 'English variety',
@@ -93,7 +135,7 @@ export async function openSettings(app, startTab = 'general') {
         h('span.hint', h('span', 'A list of rules. Each has a "pattern" (a ', h('a', { href: 'https://regexone.com', target: '_blank' }, 'regular expression'), '), a "message", and optionally a "replacement". Example: '),
           h('code', '{ "pattern": "\\\\bleverage\\\\b", "flags": "gi", "message": "Prefer \\"use\\".", "replacement": "use" }'))),
       rulesError,
-      h('div.field', h('b.small', 'Built-in grammar checks'), ruleList));
+      h('div.field', h('b.small', 'Basic grammar checks (Harper)'), ruleList));
 
     // Rewrite
     const ollama = env.ollama || {};
