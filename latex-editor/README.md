@@ -43,7 +43,7 @@ Folio downloads the project into `Documents\FolioProjects\<name>`.
 
 | To… | Do this |
 |---|---|
-| Compile | <kbd>Ctrl</kbd>+<kbd>S</kbd> or the **Compile** button (files also save automatically) |
+| Compile | <kbd>Ctrl</kbd>+<kbd>S</kbd> or the **Compile** button (files also save automatically). Folio compiles the file you are looking at if it is a complete document (it has `\documentclass`), otherwise the project's main file. The PDF toolbar shows which file the PDF comes from. |
 | Get coauthors' changes and send yours | **Sync** (the number on it = files you changed since the last sync) |
 | See where you are in the PDF | <kbd>Alt</kbd>+<kbd>J</kbd> |
 | Jump from the PDF to the source | double-click in the PDF |
@@ -111,7 +111,7 @@ Model choice: `llama3.1:8b` or `qwen2.5:7b` run on most laptops; with 16 GB+ of 
 - **"Could not run pdflatex"**: set **Settings → General → TeX programs folder** to MiKTeX's `bin\x64` folder, usually `C:\Users\<you>\AppData\Local\Programs\MiKTeX\miktex\bin\x64` (or `C:\Program Files\MiKTeX\miktex\bin\x64`).
 - **LanguageTool won't install**: check the internet connection and press *Try again*. If your university network needs a proxy, Folio uses the Windows `HTTPS_PROXY` setting. To start over, delete `%APPDATA%\Folio\languagetool`.
 - **"Overleaf refused the login"**: generate a new token on Overleaf and paste it in **Settings → Overleaf**.
-- **A package is missing**: see step 4 of *Install*, or install it in MiKTeX Console → Packages.
+- **A package is missing**: Folio installs missing packages through MiKTeX automatically (the first compile of a new document can take a minute or two). If one cannot be installed, the PDF pane names it; install it in MiKTeX Console → Packages.
 - **Port 4417 is busy**: Folio is probably already running; open <http://localhost:4417>.
 
 ## For developers

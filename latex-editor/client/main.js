@@ -125,7 +125,9 @@ async function openProject(name) {
   refreshKeys();
   refreshGitStatus();
   // Show the last PDF straight away if there is one, then compile in the background.
-  app.pdf.load(`/api/projects/${enc(name)}/pdf?t=${Date.now()}`);
+  app.pdfRoot = app.mainFile;
+  app.pdf.setLabel(app.mainFile);
+  app.pdf.load(`/api/projects/${enc(name)}/pdf?root=${enc(app.mainFile || '')}&t=${Date.now()}`);
   compileNow({ quiet: true });
 }
 
@@ -359,23 +361,44 @@ async function compileNow({ quiet = false } = {}) {
   const btn = app.els.compileBtn;
   btn.disabled = true;
   btn.replaceChildren(h('span.spinner'), ' Compiling…');
+  // The first compile of a document can take a while if MiKTeX downloads packages: say so.
+  const slow = setTimeout(() => { if (app.compiling) btn.replaceChildren(h('span.spinner'), ' Compiling… (MiKTeX may be installing packages)'); }, 8000);
+  // Compile the file you are looking at if it is a complete document; otherwise the main file.
+  const active = app.activeFile && !app.activeFile.includes('::') && /\.tex$/i.test(app.activeFile) ? app.activeFile : undefined;
   try {
-    const r = await post(`/api/projects/${enc(app.project)}/compile`);
+    const r = await post(`/api/projects/${enc(app.project)}/compile`, { file: active });
     app.compileResult = r;
     const errors = r.issues.filter((i) => i.level === 'error').length;
     const warnings = r.issues.filter((i) => i.level === 'warning').length;
     app.els.status.compile.replaceChildren(
-      errors ? h('span.err', `${errors} error${errors === 1 ? '' : 's'}`) : h('span', r.pdf ? `Compiled in ${r.seconds}s` : 'No PDF'),
+      errors ? h('span.err', `${errors} error${errors === 1 ? '' : 's'}`) : h('span', r.pdf ? `Compiled ${r.target} in ${r.seconds}s` : 'No PDF'),
       warnings ? h('span.warn', ` · ${warnings} warning${warnings === 1 ? '' : 's'}`) : '');
-    if (r.pdf) await app.pdf.load(`/api/projects/${enc(app.project)}/pdf?t=${r.pdfUpdated}`);
-    app.pdf.markStale(!r.ok && errors > 0 && !r.pdf);
-    if (errors && !quiet) toast(`${errors} LaTeX error${errors === 1 ? '' : 's'}. See the Issues tab.`, 'error');
+    const firstError = r.issues.find((i) => i.level === 'error');
+    const switched = r.target !== app.pdfRoot;
+    app.pdfRoot = r.target;
+    app.pdf.setLabel(r.target);
+    if (r.pdf) {
+      await app.pdf.load(`/api/projects/${enc(app.project)}/pdf?root=${enc(r.target)}&t=${r.pdfUpdated}`);
+      app.pdf.markStale(null);
+    } else if (switched && !r.hasOldPdf) {
+      app.pdf.clear(`${r.target} did not compile${firstError ? `: ${firstError.message}` : '.'} See the Issues tab.`);
+    } else {
+      if (switched) await app.pdf.load(`/api/projects/${enc(app.project)}/pdf?root=${enc(r.target)}&t=${r.pdfUpdated}`);
+      app.pdf.markStale(`Compile failed${firstError ? `: ${firstError.message}` : ''}. Showing the previous PDF. See the Issues tab.`);
+    }
+    if (r.installedPackages?.length) toast(`Installed LaTeX packages: ${r.installedPackages.join(', ')}.`, 'ok', 7000);
+    if (errors && !quiet) {
+      toast(firstError?.file ? `${errors} LaTeX error${errors === 1 ? '' : 's'}: ${firstError.message} (${firstError.file}${firstError.line ? `:${firstError.line}` : ''})`
+        : `${errors} LaTeX error${errors === 1 ? '' : 's'}: ${firstError.message}`, 'error', 10000);
+      if (!r.pdf) { app.sidebarTab = 'issues'; }
+    }
     renderSidebarTabs();
     if (app.sidebarTab === 'issues') renderSidebar();
   } catch (e) {
     app.els.status.compile.replaceChildren(h('span.err', 'Compile failed'));
     if (!quiet || !/No \.tex/.test(e.message)) toast(e.message, 'error', 9000);
   } finally {
+    clearTimeout(slow);
     app.compiling = false;
     btn.disabled = false;
     btn.replaceChildren('▶ Compile');
@@ -386,13 +409,13 @@ async function forwardSearch() {
   const key = app.activeFile;
   if (!key || key.includes('::')) return;
   const { line, column } = app.editor.cursorLine();
-  const r = await get(`/api/projects/${enc(app.project)}/synctex/forward?file=${enc(key)}&line=${line}&column=${column}`).catch(() => null);
+  const r = await get(`/api/projects/${enc(app.project)}/synctex/forward?file=${enc(key)}&line=${line}&column=${column}&root=${enc(app.pdfRoot || '')}`).catch(() => null);
   if (r) app.pdf.showPosition(r.page, r.y, r.h || 12);
   else toast('Could not find this line in the PDF. Compile first; lines in the preamble or comments have no PDF position.');
 }
 
 async function inverseSearch(page, x, y) {
-  const r = await get(`/api/projects/${enc(app.project)}/synctex/inverse?page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`).catch(() => null);
+  const r = await get(`/api/projects/${enc(app.project)}/synctex/inverse?page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}&root=${enc(app.pdfRoot || '')}`).catch(() => null);
   if (r) await openFile(r.file, { line: r.line });
   else toast('Could not find the source for that spot.');
 }

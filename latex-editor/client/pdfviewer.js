@@ -4,9 +4,15 @@ import { h } from './ui.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
+/** Close a pdf.js document (in pdf.js 5+ this goes through its loading task). */
+function closeDoc(d) {
+  try { (d?.loadingTask?.destroy ? d.loadingTask.destroy() : d?.destroy?.())?.catch?.(() => {}); } catch { /* already closed */ }
+}
+
 export function createPdfViewer(container, { onInverseSearch }) {
   const zoomLabel = h('span.small.muted', { style: { minWidth: '44px', textAlign: 'center' } }, '100%');
   const pageLabel = h('span.small.muted', '');
+  const fileLabel = h('span.small', { style: { fontWeight: '600', marginLeft: '8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '');
   const pages = h('div.pdf-pages');
   const stale = h('div.pdf-stale.hidden', 'Compile failed: showing the last good PDF');
   const scroller = h('div.pdf-scroll', stale, pages, h('div.pdf-empty', 'Compile to see the PDF here.'));
@@ -24,6 +30,7 @@ export function createPdfViewer(container, { onInverseSearch }) {
     zoomLabel,
     h('button.btn.sm.icon.ghost', { title: 'Zoom in', onclick: () => setZoom((effectiveScale || 1) * 1.15) }, '+'),
     h('button.btn.sm.ghost', { title: 'Fit page width', onclick: () => setZoom(null) }, 'Fit'),
+    fileLabel,
     h('span.grow'),
     pageLabel,
     h('span.small.muted', { title: 'Double-click in the PDF to jump to the source. Alt+J in the editor jumps to the PDF.' }, ' · double-click to find in source'),
@@ -127,12 +134,18 @@ export function createPdfViewer(container, { onInverseSearch }) {
         emptyNote.classList.add('hidden');
         stale.classList.add('hidden');
         await layout();
-        old?.destroy();
+        closeDoc(old);
       } catch (e) {
         if (!doc) { emptyNote.textContent = 'No PDF yet. Compile to create one.'; emptyNote.classList.remove('hidden'); }
       }
     },
-    markStale(isStale) { stale.classList.toggle('hidden', !isStale || !doc); },
+    /** Show (message) or hide (null) the "compile failed" banner above the PDF. */
+    markStale(message) {
+      stale.textContent = message || '';
+      stale.classList.toggle('hidden', !message || !doc);
+    },
+    /** Which document the PDF comes from. */
+    setLabel(file) { fileLabel.textContent = file ? `PDF of ${file}` : ''; fileLabel.title = fileLabel.textContent; },
     /** Scroll to a SyncTeX position (page, y from top in PDF points) and flash a marker. */
     showPosition(page, y, height = 12) {
       const pv = pageViews[page - 1];
@@ -143,6 +156,12 @@ export function createPdfViewer(container, { onInverseSearch }) {
       pv.el.append(mark);
       setTimeout(() => mark.remove(), 2300);
     },
-    clear() { doc?.destroy(); doc = null; pages.textContent = ''; pageViews = []; emptyNote.classList.remove('hidden'); },
+    clear(message) {
+      closeDoc(doc); doc = null; pages.textContent = ''; pageViews = [];
+      stale.classList.add('hidden');
+      emptyNote.textContent = message || 'Compile to see the PDF here.';
+      emptyNote.classList.toggle('error', Boolean(message));
+      emptyNote.classList.remove('hidden');
+    },
   };
 }

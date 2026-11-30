@@ -152,7 +152,8 @@ label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .pdf-mark { position: absolute; left: 0; right: 0; background: rgba(255, 196, 0, .35); border-left: 4px solid #e0a800; pointer-events: none; animation: fade 2.2s ease-out forwards; }
 @keyframes fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .pdf-empty { color: var(--muted); text-align: center; padding: 60px 20px; }
-.pdf-stale { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: var(--danger); color: #fff; padding: 4px 12px; border-radius: 14px; font-size: 12.5px; z-index: 3; }
+.pdf-stale { position: sticky; top: 0; margin: 0 auto; background: var(--danger); color: #fff; padding: 8px 14px; font-size: 13px; z-index: 3; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.pdf-empty.error { color: var(--danger); max-width: 520px; margin: 0 auto; }
 
 .statusbar { display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 12px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
 .statusbar .err { color: var(--danger); } .statusbar .warn { color: var(--warn); } .statusbar .info { color: var(--info); }

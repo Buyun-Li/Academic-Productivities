@@ -164,15 +164,18 @@ app.get('/api/projects/:p/keys', wrap((req) => {
 }));
 
 // ---- Compile + PDF ----
-app.post('/api/projects/:p/compile', wrap((req) => compile(req.params.p, { engine: req.body?.engine })));
+app.post('/api/projects/:p/compile', wrap((req) => compile(req.params.p, {
+  engine: req.body?.engine,
+  file: typeof req.body?.file === 'string' ? req.body.file : undefined,
+})));
 app.get('/api/projects/:p/pdf', wrap((req, res) => {
-  const p = pdfPath(req.params.p);
+  const p = pdfPath(req.params.p, req.query.root ? String(req.query.root) : undefined);
   if (!p) throw new HttpError(404, 'No PDF yet: compile first.');
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(p);
 }));
-app.get('/api/projects/:p/synctex/forward', wrap((req) => forwardSearch(req.params.p, String(req.query.file), Number(req.query.line) || 1, Number(req.query.column) || 1)));
-app.get('/api/projects/:p/synctex/inverse', wrap((req) => inverseSearch(req.params.p, Number(req.query.page), Number(req.query.x), Number(req.query.y))));
+app.get('/api/projects/:p/synctex/forward', wrap((req) => forwardSearch(req.params.p, String(req.query.file), Number(req.query.line) || 1, Number(req.query.column) || 1, req.query.root ? String(req.query.root) : undefined)));
+app.get('/api/projects/:p/synctex/inverse', wrap((req) => inverseSearch(req.params.p, Number(req.query.page), Number(req.query.x), Number(req.query.y), req.query.root ? String(req.query.root) : undefined)));
 
 // ---- Overleaf sync ----
 app.get('/api/projects/:p/git/status', wrap((req) => git.status(req.params.p)));

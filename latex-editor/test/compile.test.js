@@ -34,3 +34,32 @@ test('parses errors, warnings and box problems with their files', () => {
     'error|null|128',
   ]);
 });
+
+test('finds the packages a log says are missing', async () => {
+  const { missingFiles } = await import('../server/compile.js');
+  const log = "! LaTeX Error: File `xkeyval.sty' not found.\n! LaTeX Error: File `epstopdf-base.sty' not found.\n! I can't find file `tikzlibraryfoo.code.tex'.";
+  assert.deepEqual(missingFiles(log).sort(), ['epstopdf-base.sty', 'xkeyval.sty']);
+});
+
+test('reads the packages a document loads, ignoring commented-out lines', async () => {
+  const { declaredPackages } = await import('../server/compile.js');
+  const src = '\\documentclass[11pt]{article}\n\\usepackage{amsmath, amssymb}\n% \\usepackage{hidden}\n\\usepackage[numbers,sort&compress]{natbib}\n\\RequirePackage{xcolor}';
+  assert.deepEqual(declaredPackages(src).sort(), ['amsmath.sty', 'amssymb.sty', 'article.cls', 'natbib.sty', 'xcolor.sty']);
+});
+
+test('compiles the open file when it is a complete document, else the main file', async () => {
+  const { writeProject } = await import('./helpers.js');
+  const config = await import('../server/config.js');
+  const ws = config.getSettings().workspaceDir;
+  writeProject(ws, 'twodocs', {
+    'main.tex': '\\documentclass{article}\\begin{document}Main.\\end{document}',
+    'notes.tex': '% notes\n\\documentclass{article}\\begin{document}Notes.\\end{document}',
+    'sections/intro.tex': '\\section{Intro} Text.',
+    'old.tex': '% \\documentclass{article} (commented out)\nText.',
+  });
+  const { compileTarget } = await import('../server/compile.js');
+  assert.equal(compileTarget('twodocs', 'notes.tex'), 'notes.tex');
+  assert.equal(compileTarget('twodocs', 'sections/intro.tex'), 'main.tex');
+  assert.equal(compileTarget('twodocs', 'old.tex'), 'main.tex');
+  assert.equal(compileTarget('twodocs', undefined), 'main.tex');
+});
